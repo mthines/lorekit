@@ -17,6 +17,7 @@
 // org's rows).
 //
 //   DATABASE_URL=postgres://...@127.0.0.1/... node supabase/tests/org-visibility-index-path.mjs
+//   node supabase/tests/org-visibility-index-path.mjs --static    # no database: source check only
 //
 // Scratch databases only: it creates the `ovp` schema and, when absent, stub
 // `auth.role()` / `auth.uid()`. It refuses a non-local host. Needs the `pg`
@@ -27,6 +28,33 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+const READ_RPCS = [
+  'lorekit_memory_scopes', 'lorekit_memory_tags', 'lorekit_memory_activity', 'lorekit_memory_facets',
+  'lorekit_memory_list', 'lorekit_memory_pivot', 'lorekit_memory_read_ranking',
+  'lorekit_memory_relevant_candidates', 'lorekit_memory_utility_census', 'lorekit_memory_utility_rows',
+  'lorekit_memory_delivery_cost',
+];
+
+// --static: no database. The newest definition of each read RPC in supabase/migrations must not admit
+// member orgs with the unindexable `org_id in (select lorekit_member_org_ids(...))`.
+if (process.argv.includes('--static')) {
+  const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'migrations');
+  const all = readdirSync(dir).filter((f) => /^\d+_.*\.sql$/.test(f)).sort();
+  const offenders = [];
+  for (const name of READ_RPCS) {
+    let last = null;
+    for (const f of all) {
+      const m = readFileSync(join(dir, f), 'utf8').match(new RegExp(`create or replace function\\s+${name}\\s*\\([\\s\\S]*?\\n\\$\\$;`, 'i'));
+      if (m) last = { f, sql: m[0] };
+    }
+    if (!last) { offenders.push(`${name}: no definition found`); continue; }
+    if (/org_id\s+in\s*\(\s*select\s+lorekit_member_org_ids/i.test(last.sql)) offenders.push(`${name} (${last.f})`);
+  }
+  console.log(`${READ_RPCS.length - offenders.length} of ${READ_RPCS.length} read RPCs resolve member orgs to an array`);
+  if (offenders.length) { console.log(`FAIL: still on org_id in (select ...): ${offenders.join(', ')}`); process.exit(1); }
+  process.exit(0);
+}
 
 const url = process.env.DATABASE_URL;
 if (!url) {
