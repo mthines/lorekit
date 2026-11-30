@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.79.1](https://github.com/mthines/lorekit/compare/cli-v1.79.0...cli-v1.79.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **cli:** report failed and short scans in list --all, lint and dedupe ([#762](https://github.com/mthines/lorekit/issues/762)) ([af7752d](https://github.com/mthines/lorekit/commit/af7752d3b9c94ea496250bc5944340a2473e652f))
+
 ## [1.79.0](https://github.com/mthines/lorekit/compare/cli-v1.78.0...cli-v1.79.0) (2026-11-28)
 
 
