@@ -12737,6 +12737,35 @@ begin
 end;
 $$;
 
+-- ── 129. the value trigram index is gone; substring search still works (00129) ──
+-- `memories_value_trgm_idx` was never scanned and dominated the write cost of
+-- read-counter updates; 00129 drops it. Search on `value` must keep working
+-- (the list RPC's `key ilike '%q%' or value ilike '%q%'` filters the caller's
+-- rows), and the key trigram index, which is used, must stay.
+do $$
+declare
+  v_user uuid := '00000000-0000-0000-0000-0000000000a1';  -- seeded in auth.users above
+  v_keys text[];
+begin
+  assert not exists (select 1 from pg_indexes where schemaname = 'public' and indexname = 'memories_value_trgm_idx'),
+    '129 AC-1: memories_value_trgm_idx must be dropped';
+  assert exists (select 1 from pg_indexes where schemaname = 'public' and indexname = 'memories_key_trgm_idx'),
+    '129 AC-1: memories_key_trgm_idx must stay (key search uses it)';
+
+  insert into memories (user_id, scope, key, value) values
+    (v_user, 'mig-129-scope', 'k-129-a', 'the zebra-quartz-129 marker is only in the value'),
+    (v_user, 'mig-129-scope', 'k-129-b', 'unrelated text');
+  select array_agg(key order by key) into v_keys
+    from lorekit_memory_list(v_user, p_scope => 'mig-129-scope', p_q => 'quartz-129', p_limit => 100);
+  assert v_keys = array['k-129-a'],
+    format('129 AC-2: a substring that is only in the value must still match, got %s', v_keys);
+  select array_agg(key order by key) into v_keys
+    from lorekit_memory_list(v_user, p_scope => 'mig-129-scope', p_q => 'k-129-b', p_limit => 100);
+  assert v_keys = array['k-129-b'],
+    format('129 AC-2: a substring that is only in the key must still match, got %s', v_keys);
+end;
+$$;
+
 rollback;
 
 \echo 'migrations.test.sql: all assertions passed'
