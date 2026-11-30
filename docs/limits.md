@@ -102,7 +102,10 @@ Three conclusions, and one prediction that turned out **wrong**:
    (`fts`, `key_trgm`, `value_trgm`). The predicted GIN write amplification is
    not there at this scale. (`memories_value_trgm_idx` is still the largest
    index by far — ~56 % of all index bytes — but its *maintenance* cost per row
-   is constant.)
+   is constant.) *Superseded for read counters:* that sweep ran with the trigger
+   off and one write at a time. Bulk read-counter updates touch whole pages, are
+   mostly not HOT, and then write ~1,400 trigram keys per 1.5 KB `value`; 00129
+   drops `memories_value_trgm_idx` (never scanned, 123 MB for ~9 MB of text).
 3. **Reads are fine.** FTS 1.1×, keyset 2.8×, point read 3.3×, scope list 0.7×
    across the same 100× growth.
 
