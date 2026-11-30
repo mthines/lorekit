@@ -7,7 +7,7 @@ import { parseArgs, selectAction, select } from '../src/shared/util.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createRemoteStore } from '../src/store/remote.mjs';
+import { createRemoteStore, HEALTH_PROBE_TIMEOUT_MS } from '../src/store/remote.mjs';
 import { createPacer, withRetry, isRateLimited, isMemoryCap } from '../src/store/rate-limit.mjs';
 import { createLocalStore } from '../src/store/local.mjs';
 import {
@@ -565,6 +565,23 @@ test('ping() probes /health and never the MCP endpoint', async () => {
   assertNoMcp(calls);
   assert.equal(result.ok, true);
   assert.equal(result.httpStatus, 200);
+});
+
+test('ping() outlasts the api /health database deadline (10 s): a slow-but-working database is not a connectivity failure', async () => {
+  // The api answers /health within 10 s (success) or with a classified 504 at 10 s (hang).
+  assert.ok(HEALTH_PROBE_TIMEOUT_MS >= 12_000, `probe budget ${HEALTH_PROBE_TIMEOUT_MS} ms must exceed the 10 s api health deadline`);
+  const original = globalThis.fetch;
+  globalThis.fetch = (_url, init) => new Promise((resolve, reject) => {
+    const t = setTimeout(() => resolve(new Response('{"status":"ok"}', { status: 200 })), 6_000); // slower than the old 5 s budget
+    init?.signal?.addEventListener('abort', () => { clearTimeout(t); reject(init.signal.reason); }, { once: true });
+  });
+  try {
+    const res = await createRemoteStore({ endpoint: 'https://ref.supabase.co/functions/v1/mcp', token: 'lk_rw_abc' }).ping();
+    assert.equal(res.ok, true);
+    assert.equal(res.networkError, undefined);
+  } finally {
+    globalThis.fetch = original;
+  }
 });
 
 test('ping() reports an unparseable endpoint instead of falling back to JSON-RPC', async () => {
