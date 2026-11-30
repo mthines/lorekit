@@ -7,8 +7,9 @@
  * empty-message `DBError`. Auth and `/health` both depend on the database, so
  * p95 latency hit 140 s+, requests (and the isolate's connection/CPU budget)
  * stayed open for minutes, and the synthetic health check needed minutes to
- * see a failure. A database that has not answered in ~10 s will not answer
- * usefully; the caller is better served by a fast, classified 504.
+ * see a failure. A database that has not answered in ~30 s (see
+ * `DB_DEADLINE_MS_DEFAULT`) is hung, not slow; the caller is better served by a
+ * classified 504 than by minutes of silence.
  *
  * ── How ───────────────────────────────────────────────────────────────────
  * `createDeadlineFetch` returns a `fetch` for `createClient(..., { global: { fetch } })`.
@@ -28,10 +29,22 @@
  * as they already must for any dropped connection.
  */
 
-/** Default deadline for an ordinary database call. */
-export const DB_DEADLINE_MS_DEFAULT = 10_000;
-/** `/health` must notice a stall fast: it is what the synthetic check watches. */
-export const DB_HEALTH_DEADLINE_MS_DEFAULT = 4_000;
+/**
+ * Default deadline for an ordinary database call: a BACKSTOP against hangs, not
+ * a latency SLO. The 2026-11-30 stall hung calls 110-150 s; a loaded-but-working
+ * database (Free plan, IO-wait bound) answered ordinary calls in 10-40+ s during
+ * bursts (31 memories successes in 10-40 s, 4 mcp in 10-40 s, 16:25-17:28 UTC).
+ * 30 s sits above nearly all of that tail and ~4x below the stall, so a slow
+ * success stays a success and a real hang still fails fast and classified.
+ * This does not fix the slowness itself.
+ */
+export const DB_DEADLINE_MS_DEFAULT = 30_000;
+/**
+ * `/health` per-call deadline. 10 s: a merely slow but working database (observed 4-10 s
+ * successes) must not fail the probe, while a real hang (110 s+) still returns
+ * a classified 504 `db_timeout` well inside the synthetic check's patience.
+ */
+export const DB_HEALTH_DEADLINE_MS_DEFAULT = 10_000;
 
 /** Env override for the ordinary deadline, in milliseconds. */
 export const DB_DEADLINE_ENV = 'DB_DEADLINE_MS';
