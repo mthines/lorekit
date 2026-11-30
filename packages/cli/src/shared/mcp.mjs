@@ -3,6 +3,7 @@
 // below are same-package sibling modules (`./origin.mjs`), not npm deps.
 
 import { prNumberFromEnv, isValidRepo } from './origin.mjs';
+import { noteHttpFailure } from '../telemetry/failure.mjs';
 
 // Split a configured server URL like ".../mcp?token=lk_rw_x" into
 // { endpoint: ".../mcp", token: "lk_rw_x" }.
@@ -71,9 +72,11 @@ export async function mcpCall(endpoint, token, method, params = {}, { timeoutMs 
     const json = parseBody(text);
 
     if (json && json.error) {
+      noteHttpFailure({ httpStatus: res.status });
       return { ok: false, httpStatus: res.status, error: json.error };
     }
     if (!res.ok) {
+      noteHttpFailure({ httpStatus: res.status });
       return {
         ok: false,
         httpStatus: res.status,
@@ -457,6 +460,7 @@ export async function restFetch(baseUrl, token, path, { method = 'GET', body, ti
     // nothing is missed by doing it a layer out — does the caching.
     const userId = res.headers?.get?.(USER_ID_HEADER) ?? null;
     if (!res.ok) {
+      noteHttpFailure({ httpStatus: res.status });
       return {
         ok: false,
         httpStatus: res.status,
@@ -480,6 +484,7 @@ export async function restFetch(baseUrl, token, path, { method = 'GET', body, ti
     }
     return { ok: true, httpStatus: res.status, data, userId };
   } catch (e) {
+    noteHttpFailure({ error: e });
     return { ok: false, networkError: String(e?.message ?? e) };
   } finally {
     clearTimeout(timer);

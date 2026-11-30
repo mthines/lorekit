@@ -35,6 +35,7 @@
 import process from 'node:process';
 import { TELEMETRY_TOKEN } from './telemetry-token.mjs';
 import { readLorekitJson } from '../shared/config.mjs';
+import { resetFailure, takeFailure, classifyThrown, failureMessage } from './failure.mjs';
 import {
   ensureIdentity,
   identityAttributes,
@@ -307,6 +308,8 @@ const isReservedAttr = (key) =>
   key === 'lorekit.cli.command' ||
   key === 'lorekit.cli.outcome' ||
   key === 'lorekit.cli.exit_code' ||
+  key === 'error.type' ||
+  key === 'http.response.status_code' ||
   key.startsWith(FLAG_ATTR_PREFIX);
 
 /**
@@ -338,7 +341,7 @@ const isReservedAttr = (key) =>
  * failure. Losing a datum a command should not have put there is the smaller
  * harm than emitting an unowned value under an owned key.
  */
-export function commandAttributes({ command, args = {}, outcome, exitCode, extraAttrs = {} }) {
+export function commandAttributes({ command, args = {}, outcome, exitCode, extraAttrs = {}, failure }) {
   const attrs = {};
   for (const [key, value] of Object.entries(extraAttrs)) {
     if (!isReservedAttr(key)) attrs[key] = value;
@@ -346,6 +349,10 @@ export function commandAttributes({ command, args = {}, outcome, exitCode, extra
   attrs['lorekit.cli.command'] = command;
   attrs['lorekit.cli.outcome'] = outcome;
   if (typeof exitCode === 'number') attrs['lorekit.cli.exit_code'] = exitCode;
+  // Failure classification (closed `error.type`, numeric HTTP status) — only on
+  // a failed run, so a success span is byte-for-byte what it was before.
+  if (failure?.type) attrs['error.type'] = failure.type;
+  if (Number.isInteger(failure?.status)) attrs['http.response.status_code'] = failure.status;
   for (const flag of FLAG_ATTRS) {
     if (args[flag]) attrs[`${FLAG_ATTR_PREFIX}${flag}`] = true;
   }
@@ -771,8 +778,10 @@ export async function traceCommand(command, args, version, run) {
   // re-read whose result depends on which subcommand happened to phone home.
   const identity = resolveIdentity(config);
 
+  resetFailure();
   const startMs = Date.now();
   let exitCode = 0;
+  let failure;
   // `outcome` is the command's VERDICT (ok | failure | error); `status` is the
   // SPAN status, and only a crash sets it to error. See the note above the
   // non-zero-exit branch below.
@@ -795,18 +804,17 @@ export async function traceCommand(command, args, version, run) {
       }
     }
     if (typeof exitCode === 'number' && exitCode !== 0) {
-      // A non-zero exit is a REPORTED VERDICT, not a fault: `doctor` exits 1
-      // because a check it ran came back failing, and `lint` exits 1 because it
-      // found what it was asked to look for. Both commands did their job. Only
-      // a crash (the catch below) is an error, so `status` stays `'ok'` here —
-      // which `buildTracePayload` emits as STATUS_CODE_OK (1), the same status
-      // a zero-exit run gets — and the verdict is carried by
-      // `lorekit.cli.outcome=failure` +
-      // `lorekit.cli.exit_code` — which keeps the CLI's error rate a measure of
-      // the CLI being broken rather than of the user's environment being
-      // unhealthy. Query the failure verdicts on those attributes, never on the
-      // span status.
+      // A non-zero exit keeps `lorekit.cli.outcome=failure` (a command that RAN
+      // and reported a negative verdict, distinct from a crash's `error`) AND now
+      // sets the span status to ERROR with a classified, bounded reason: a failed
+      // span with no message made `show` timeouts and `purge` refusals
+      // indistinguishable. The reason is a closed `error.type` plus the HTTP
+      // status the store layer saw, never the text the command printed
+      // (`failure.mjs`).
       outcome = CLI_OUTCOMES.FAILURE;
+      failure = takeFailure();
+      status = 'error';
+      statusMessage = failureMessage(command, failure);
     }
     return exitCode;
   } catch (e) {
@@ -817,6 +825,7 @@ export async function traceCommand(command, args, version, run) {
     // '/home/me/proj/.mcp.json'"), which must never reach an exported span. The
     // error status code already conveys failure.
     statusMessage = errorLabel(e);
+    failure = { type: classifyThrown(e) };
     exitCode = 1;
     throw e;
   } finally {
@@ -832,6 +841,7 @@ export async function traceCommand(command, args, version, run) {
         outcome,
         exitCode: typeof exitCode === 'number' ? exitCode : undefined,
         extraAttrs,
+        failure,
       });
       await exportInvocation(config, {
         version,
