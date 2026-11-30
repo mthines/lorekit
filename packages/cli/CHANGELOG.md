@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.79.3](https://github.com/mthines/lorekit/compare/cli-v1.79.2...cli-v1.79.3) (2026-11-30)
+
+
+### Bug Fixes
+
+* **cli:** give the doctor /health probe a budget above the api's 10 s health deadline ([#773](https://github.com/mthines/lorekit/issues/773)) ([b7285b0](https://github.com/mthines/lorekit/commit/b7285b088a4d129a598c4c1a2cef7cdaed85c5e1))
+
 ## [1.79.2](https://github.com/mthines/lorekit/compare/cli-v1.79.1...cli-v1.79.2) (2026-11-30)
 
 
