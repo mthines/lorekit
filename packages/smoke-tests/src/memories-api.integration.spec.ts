@@ -15,6 +15,7 @@
  *     pnpm nx test smoke-tests -- --reporter=verbose --testPathPattern=memories-api.integration
  */
 
+import { isScopesOrderValid } from './scopes-order';
 import { describe, it, expect, afterAll, beforeAll } from 'vitest';
 import {
   createSmokeNamespace,
@@ -550,8 +551,8 @@ describe.skipIf(SKIP)('LoreKit memories API — smoke tests (integration)', { ti
     expect(row, `expected scope ${SCOPE} in ${JSON.stringify(scopes)}`).toBeDefined();
     expect(typeof row!.count).toBe('number');
     expect(row!.count).toBeGreaterThanOrEqual(1);
-    // Sorted ascending — the documented contract of the endpoint.
-    expect(scopes.map((s) => s.scope)).toEqual([...scopes.map((s) => s.scope)].sort());
+    // Sorted by count desc, then scope asc — the documented contract of the endpoint.
+    expect(isScopesOrderValid(scopes), `scopes not in count-desc/scope-asc order: ${JSON.stringify(scopes)}`).toBe(true);
   });
 
   // ── List filters: ?tags= and ?q= ────────────────────────────────────────────
