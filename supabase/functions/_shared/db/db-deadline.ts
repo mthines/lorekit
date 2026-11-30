@@ -40,7 +40,7 @@
  */
 export const DB_DEADLINE_MS_DEFAULT = 30_000;
 /**
- * `/health` deadline. 10 s: a merely slow but working database (observed 4-10 s
+ * `/health` per-call deadline. 10 s: a merely slow but working database (observed 4-10 s
  * successes) must not fail the probe, while a real hang (110 s+) still returns
  * a classified 504 `db_timeout` well inside the synthetic check's patience.
  */

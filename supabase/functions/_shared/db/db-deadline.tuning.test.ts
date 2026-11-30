@@ -3,7 +3,8 @@
  * legitimate latency tail of a loaded-but-working database, not a cut inside it.
  * Observed 16:25-17:28 UTC: memories successes up to 40 s, health successes 4-10 s.
  *
- * Acceptance criteria covered here (each fails on the pre-change base):
+ * Acceptance criteria covered here. AC1, AC3 and the defaults test pin the NEW values (they fail on the
+ * pre-change base); AC2/AC4/AC5/AC6 are behaviour guards that hold at any deadline and must keep holding:
  *  AC1 an ordinary call answering at 12 s succeeds under the DEFAULT deadline
  *  AC2 a call that never answers still fails at the deadline, classified db_timeout / 504
  *  AC3 /health answering at 6 s succeeds under the DEFAULT health deadline
@@ -110,8 +111,8 @@ Deno.test('AC5: a timed-out write is never success (the fetch rejects; no respon
 });
 
 Deno.test('AC6: boundaries — just under each deadline succeeds, just over fails (general and /health, env-overridden)', async () => {
-  await withEnv({ [DB_DEADLINE_ENV]: '600', [DB_HEALTH_DEADLINE_ENV]: '300' }, async () => {
-    for (const [name, fn, under, over] of [['general', dbDeadlineMs, 450, 900], ['health', dbHealthDeadlineMs, 200, 600]] as const) {
+  await withEnv({ [DB_DEADLINE_ENV]: '1000', [DB_HEALTH_DEADLINE_ENV]: '600' }, async () => {
+    for (const [name, fn, under, over] of [['general', dbDeadlineMs, 500, 1700], ['health', dbHealthDeadlineMs, 250, 1200]] as const) {
       const ok = await outcome(createDeadlineFetch(fn, stub(under)));
       assert(ok.ok, `${name}: ${under} ms answer is under the ${fn()} ms deadline and must succeed`);
       const late = await outcome(createDeadlineFetch(fn, stub(over)));

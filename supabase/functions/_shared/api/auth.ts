@@ -38,7 +38,7 @@ async function sha256(t: string): Promise<string> {
 }
 
 // Every client gets the client-side deadline (db-deadline.ts): a stalled Postgres
-// fails in ~10 s with a classified `db.timeout` instead of hanging ~120 s.
+// fails in ~30 s (DB_DEADLINE_MS_DEFAULT) with a classified `db.timeout` instead of hanging ~120 s.
 const dbFetch = createDeadlineFetch();
 function svcClient(): DbClient { return createClient<Database>(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch: dbFetch } }); }
 function userClient(jwt: string): DbClient {
