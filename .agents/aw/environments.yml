@@ -4,6 +4,9 @@
 # and the local Supabase stack runs on a developer machine only.
 version: 1
 environments:
+  cli-release:
+    # The published @lorekit/cli, run through npx by the `cli` probe; url is unused by command probes.
+    url: https://lorekit.io
   local:
     url: http://localhost:3000
     stack:
