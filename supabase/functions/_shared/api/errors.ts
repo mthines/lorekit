@@ -1,3 +1,5 @@
+import { DB_TIMEOUT_CODE, isDbTimeoutError } from '../db/db-deadline.ts';
+
 export class RestError extends Error {
   constructor(
     message: string,
@@ -42,6 +44,12 @@ const POSTGREST_JWT_ERROR = /^JWT (issued at future|expired|not yet valid|invali
 
 /** Map well-known Postgres SQLSTATEs / PostgREST codes to HTTP errors. */
 export function translateDbError(err: unknown): RestError | null {
+  // A client-side deadline expiry (db-deadline.ts): the database did not answer
+  // in time. 504, not 500 — a transient upstream condition the caller can retry.
+  // Checked first: postgrest-js flattens it into a message-only `status: 0` error.
+  if (isDbTimeoutError(err)) {
+    return new RestError('The database did not respond in time. Please retry shortly.', 504, DB_TIMEOUT_CODE);
+  }
   const e = err as { code?: string; message?: string; error?: { code?: string; message?: string } } | null | undefined;
   const code = e?.code ?? e?.error?.code;
   const message = e?.message ?? e?.error?.message;

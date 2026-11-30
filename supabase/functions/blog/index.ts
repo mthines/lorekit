@@ -2,9 +2,11 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { traceRequest } from '../_shared/telemetry/otel.ts';
 import { errorTypeOf } from '../_shared/telemetry/span-semconv.ts';
 import { corsHeaders, handlePreflight } from '../_shared/api/cors.ts';
+import { translateDbError } from '../_shared/api/errors.ts';
 import { notFound, methodNotAllowed, internalError } from '../_shared/api/respond.ts';
 import { relativePath } from '../_shared/api/router.ts';
 import { handleGetLikes, handleAddLike } from './handlers/likes.ts';
+import { createDeadlineFetch } from '../_shared/db/db-deadline.ts';
 import type { Database } from '../_shared/db/database.types.ts';
 
 /**
@@ -42,6 +44,7 @@ Deno.serve(async (req) => {
 
     const db = createClient<Database>(SUPABASE_URL, SERVICE_ROLE_KEY, {
       auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: createDeadlineFetch() },
     });
 
     try {
@@ -49,6 +52,8 @@ Deno.serve(async (req) => {
       if (req.method === 'POST') return await handleAddLike(req, db, span, cors);
       return methodNotAllowed(cors);
     } catch (e) {
+      const mapped = translateDbError(e);
+      if (mapped) { span.error(`${(e as Error).name}: ${(e as Error).message}`, errorTypeOf(e)); return mapped.toResponse(cors); }
       span.error(`Unhandled: ${(e as Error).message}`, errorTypeOf(e));
       return internalError(cors);
     }

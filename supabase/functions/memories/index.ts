@@ -1,3 +1,4 @@
+import { DB_TIMEOUT_ERROR_TYPE, isDbTimeoutError } from '../_shared/db/db-deadline.ts';
 import { traceRequest } from '../_shared/telemetry/otel.ts';
 import { errorTypeOf } from '../_shared/telemetry/span-semconv.ts';
 import { resolveRestAuth } from '../_shared/api/auth.ts';
@@ -114,15 +115,21 @@ Deno.serve(async (req) => {
   return traceRequest(req, 'lorekit.memories', async (span) => {
     span.setAttributes({ 'lorekit.function': 'memories' });
 
-    const resolved = await resolveRestAuth(req, span);
-    if (!resolved) return unauthorized(cors);
-
     try {
+      // Auth is inside the try: its token lookup is a DB call too, so a stalled
+      // database (db.timeout, 504) must be classified here, not escape as a bare throw.
+      const resolved = await resolveRestAuth(req, span);
+      if (!resolved) return unauthorized(cors);
       return await router.dispatch(req, resolved, span, cors);
     } catch (e) {
       if (e instanceof RestError) return e.toResponse(cors);
       const mapped = translateDbError(e);
-      if (mapped) return mapped.toResponse(cors);
+      if (mapped) {
+        // A deadline expiry is a server-side fault (504): mark the span so the
+        // failure is countable as `error.type = db.timeout`, not a silent 504.
+        if (isDbTimeoutError(e)) span.error(`DbTimeoutError: ${(e as Error).message}`, DB_TIMEOUT_ERROR_TYPE);
+        return mapped.toResponse(cors);
+      }
       span.error(`Unhandled: ${(e as Error).message}`, errorTypeOf(e));
       return internalError(cors);
     }

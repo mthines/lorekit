@@ -1,4 +1,4 @@
-// Pure, import-free helpers that turn what an edge request did into
+// Pure helpers (one import: the dependency-free db-deadline.ts) that turn what an edge request did into
 // semantic-convention span fields WITHOUT copying caller data into them.
 //
 // WHY THIS EXISTS
@@ -26,6 +26,8 @@
 // Import-free on purpose, so the mcp-core vitest suite can load and execute it
 // directly (see `packages/mcp-core/src/telemetry/span-semconv.spec.ts`), the
 // same cross-tree pattern `otel-detached-child.spec.ts` uses for `otel.ts`.
+
+import { DB_TIMEOUT_ERROR_TYPE, isDbTimeoutError } from '../db/db-deadline.ts';
 
 export type DbOperation = 'SELECT' | 'INSERT' | 'UPDATE' | 'DELETE' | 'UPSERT' | 'RPC';
 
@@ -380,6 +382,8 @@ export function errorTypeFrom(message: unknown): string {
  * `(e as Error).name`, which is `undefined` for those plain error objects.
  */
 export function errorTypeOf(err: unknown): string {
+  // A client-side database deadline expiry has its own bounded class.
+  if (isDbTimeoutError(err)) return DB_TIMEOUT_ERROR_TYPE;
   if (err && typeof err === 'object') {
     const { name, code } = err as { name?: unknown; code?: unknown };
     if (typeof name === 'string' && name) return errorTypeFrom(name);

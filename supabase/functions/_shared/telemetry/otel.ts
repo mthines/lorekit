@@ -45,6 +45,7 @@ import {
   type DbOperation,
 } from './span-semconv.ts';
 import { translateDbError } from '../api/errors.ts';
+import { DB_TIMEOUT_ERROR_TYPE, isDbTimeoutError } from '../db/db-deadline.ts';
 
 /** PostgREST error shape returned by @supabase/supabase-js. */
 type PostgrestError = { message: string; details?: string | null; hint?: string | null; code?: string };
@@ -880,6 +881,9 @@ function stampIoAttribution(span: Span, batch: ExportBatch): void {
  * responsible for a concern (span status) none of its callers asked it for.
  */
 function isExpectedDbError(error: { code?: string; message?: string }): boolean {
+  // A deadline expiry maps to a 504 via `translateDbError`, but it is a
+  // server-side fault (the database stalled), never a caller-addressable outcome.
+  if (isDbTimeoutError(error)) return false;
   if (translateDbError(error)) return true;
   return typeof error.message === 'string' && error.message.includes('unknown_org');
 }
@@ -1181,7 +1185,13 @@ export class TracedQuery<T = Record<string, unknown>> {
           // message. Name the failure instead of copying it; any other message
           // keeps its text with URLs redacted.
           const detail = result.status === 0 ? 'fetch failed' : redactUrls(result.error.message);
-          if (result.error.code === 'PGRST116') {
+          if (isDbTimeoutError(result.error)) {
+            // The client-side deadline (db-deadline.ts) expired. A classified
+            // fault with its own bounded `error.type`, not an empty-message
+            // DBError: the dashboards can count `db.timeout` directly.
+            dbSpan.setAttributes({ 'db.timeout': true });
+            dbSpan.error(`DbTimeoutError: ${redactUrls(result.error.message)}`, DB_TIMEOUT_ERROR_TYPE);
+          } else if (result.error.code === 'PGRST116') {
             // .single() no rows — expected, not an error
             dbSpan.setAttributes({ 'db.no_rows': true });
           } else if (isExpectedDbError(result.error)) {
@@ -1204,7 +1214,8 @@ export class TracedQuery<T = Record<string, unknown>> {
         return resolve ? resolve(result) : result as unknown as R1;
       },
       (err: unknown) => {
-        dbSpan.error(`${(err as Error).name}: ${redactUrls(String((err as Error)?.message))}`);
+        if (isDbTimeoutError(err)) dbSpan.setAttributes({ 'db.timeout': true });
+        dbSpan.error(`${(err as Error).name}: ${redactUrls(String((err as Error)?.message))}`, isDbTimeoutError(err) ? DB_TIMEOUT_ERROR_TYPE : undefined);
         dbSpan.end();
         return reject ? reject(err) : Promise.reject(err) as Promise<R2>;
       },

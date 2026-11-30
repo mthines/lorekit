@@ -3,6 +3,7 @@ import { SPAN_KIND_CLIENT, type Span } from '../telemetry/otel.ts';
 import { normalizeKeyRestriction, type KeyRestriction } from '../auth/tenant-scope.ts';
 import type { DbClient } from '../db/db-client.ts';
 import type { Database } from '../db/database.types.ts';
+import { createDeadlineFetch, dbDeadlineMs, DbTimeoutError, isDbTimeoutError } from '../db/db-deadline.ts';
 
 export interface AuthContext {
   type: 'user' | 'service' | 'api_key';
@@ -36,9 +37,12 @@ async function sha256(t: string): Promise<string> {
   return Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2,'0')).join('');
 }
 
-function svcClient(): DbClient { return createClient<Database>(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } }); }
+// Every client gets the client-side deadline (db-deadline.ts): a stalled Postgres
+// fails in ~10 s with a classified `db.timeout` instead of hanging ~120 s.
+const dbFetch = createDeadlineFetch();
+function svcClient(): DbClient { return createClient<Database>(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch: dbFetch } }); }
 function userClient(jwt: string): DbClient {
-  return createClient<Database>(SUPABASE_URL, ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false }, global: { headers: { Authorization: `Bearer ${jwt}` } } });
+  return createClient<Database>(SUPABASE_URL, ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch: dbFetch, headers: { Authorization: `Bearer ${jwt}` } } });
 }
 
 /**
@@ -91,12 +95,20 @@ export async function resolveRestAuth(req: Request, parentSpan: Span): Promise<R
       data = result.data;
       success = !result.error;
       if (result.error) {
+        if (isDbTimeoutError(result.error)) {
+          // The database did not answer: surface a classified 504 (the caller's
+          // catch → translateDbError). Returning null here would turn a stalled
+          // database into a bogus `401 invalid_api_key`.
+          lookupSpan.setAttributes({ 'db.timeout': true });
+          lookupSpan.error('DbTimeoutError', 'db.timeout');
+          throw new DbTimeoutError(dbDeadlineMs());
+        }
         lookupSpan.error(`PostgrestError: ${result.error.code ?? 'unknown'}`);
       }
     } catch (err) {
       // The error NAME only — a Deno fetch failure renders the request URL into
       // its message, and this request's URL carries `token_hash=eq.<sha256>`.
-      lookupSpan.error((err as Error).name);
+      lookupSpan.error((err as Error).name, isDbTimeoutError(err) ? 'db.timeout' : undefined);
       throw err;
     } finally {
       // `finally`, so a rejected read still exports the span instead of the
@@ -119,7 +131,7 @@ export async function resolveRestAuth(req: Request, parentSpan: Span): Promise<R
     };
   }
 
-  const anonDb = createClient<Database>(SUPABASE_URL, ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const anonDb = createClient<Database>(SUPABASE_URL, ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch: dbFetch } });
   // `auth.getUser()` is an outbound HTTP call to Supabase's GoTrue Auth API —
   // this tier's ONLY I/O, and until now it had no span of its own (the `lk_`
   // tier's `api_tokens` lookup above is likewise a raw `svcClient()` call with
@@ -144,6 +156,8 @@ export async function resolveRestAuth(req: Request, parentSpan: Span): Promise<R
   } finally {
     getUserSpan.setAttributes({ 'db.success': !error && !!user }).end();
   }
+  // A GoTrue call that hit the deadline is a stalled backend, not an invalid JWT.
+  if (error && isDbTimeoutError(error)) throw new DbTimeoutError(dbDeadlineMs());
   if (error || !user) { span.clientError('invalid_jwt').end(); return null; }
   span.setAttributes({ 'auth.type': 'user', 'auth.outcome': 'ok', 'auth.user_id': user.id }).end();
   return { auth: { type: 'user', userId: user.id, jwt: token }, db: userClient(token) };
