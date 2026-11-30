@@ -153,6 +153,13 @@ describe('drain commands surface a failed page', () => {
     assert.match(errOut, new RegExp(`${SCOPE}: scan incomplete, got 100 of 250`));
   });
 
+  test('list --all and lint warn on stderr when the max cap stopped the drain', async () => {
+    for (const command of [list, lint]) {
+      const { errOut } = await runAgainstFlakyRemote(command, { all: true, max: 50 });
+      assert.match(errOut, /scan stopped at 50 entries/);
+    }
+  });
+
   test('list --all with --since warns on stderr when a page fails', async () => {
     const { errOut } = await runAgainstFlakyRemote(list, { all: true, since: '2020-01-01' });
     assert.match(errOut, new RegExp(`${SCOPE}: scan failed \\(.*Internal server error`));

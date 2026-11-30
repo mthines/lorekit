@@ -270,8 +270,10 @@ returns fewer lessons than the store counts for that scope (with no `--max`,
 `--since`, `--until` or `--key-prefix` narrowing it), stderr says
 `scan incomplete, got X of Y` and `--json` carries `incomplete: { expected, got }`
 on the scope (plus `complete: false` on the section; `dedupe` lists them under
-`incomplete`). `complete` is also false when `--max` stopped the drain, and a
-single-page `list --json` omits it, since one page cannot tell. The exit code does not change.
+`incomplete`). When `--max` (default 5000) stops the drain, `complete` is false
+and `list --all` and `lint` print `scan stopped at <max> entries` on stderr. A
+single-page `list --json` omits `complete`, since one page cannot tell. The exit
+code does not change.
 
 ### `lorekit search` (alias `grep`)
 

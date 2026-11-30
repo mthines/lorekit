@@ -13,7 +13,7 @@ import { resolveProjectRoot } from '../shared/config.mjs';
 import { deriveScope } from '../shared/scope.mjs';
 import { resolveDenies } from '../shared/control.mjs';
 import { resolveStores, remoteUnavailableReason } from '../shared/stores.mjs';
-import { scopeList, gather, gatherStream, streamGroups, warnIncomplete, groupsComplete, renderSection, entryFilter, DEFAULT_MAX } from '../shared/lessons-view.mjs';
+import { scopeList, gather, gatherStream, streamGroups, warnIncomplete, warnCapped, groupsComplete, renderSection, entryFilter, DEFAULT_MAX } from '../shared/lessons-view.mjs';
 import { resolveAppBase, mostSpecificScope } from '../shared/deeplink-pure.mjs';
 import { parseReadFilters } from '../shared/flags.mjs';
 import { emitLink } from './link.mjs';
@@ -141,6 +141,7 @@ export async function list(args) {
 
     log('');
     warnIncomplete(remoteSection.groups);
+    warnCapped(remoteSection, surveyMax);
   }
 
   // Bounded, non-PII telemetry extras (counts + a boolean) — never a scope

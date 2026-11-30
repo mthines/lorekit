@@ -17,7 +17,7 @@ import { resolveProjectRoot } from '../shared/config.mjs';
 import { deriveScope } from '../shared/scope.mjs';
 import { resolveDenies } from '../shared/control.mjs';
 import { resolveStores, remoteUnavailableReason } from '../shared/stores.mjs';
-import { scopeList, gather, gatherStream, streamGroups, warnIncomplete, groupsComplete, lintGroups, DEFAULT_MAX } from '../shared/lessons-view.mjs';
+import { scopeList, gather, gatherStream, streamGroups, warnIncomplete, warnCapped, groupsComplete, lintGroups, DEFAULT_MAX } from '../shared/lessons-view.mjs';
 import { log, heading, status, c } from '../shared/util.mjs';
 
 export async function lint(args) {
@@ -111,6 +111,7 @@ export async function lint(args) {
     }
     log('');
     warnIncomplete(remoteSection.groups);
+    warnCapped(remoteSection, surveyMax);
   }
 
   // Exit non-zero when findings exist so `lint` is usable as a CI gate. An
