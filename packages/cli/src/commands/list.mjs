@@ -13,7 +13,7 @@ import { resolveProjectRoot } from '../shared/config.mjs';
 import { deriveScope } from '../shared/scope.mjs';
 import { resolveDenies } from '../shared/control.mjs';
 import { resolveStores, remoteUnavailableReason } from '../shared/stores.mjs';
-import { scopeList, gather, gatherStream, renderSection, entryFilter, DEFAULT_MAX } from '../shared/lessons-view.mjs';
+import { scopeList, gather, gatherStream, streamGroups, warnIncomplete, groupsComplete, renderSection, entryFilter, DEFAULT_MAX } from '../shared/lessons-view.mjs';
 import { resolveAppBase, mostSpecificScope } from '../shared/deeplink-pure.mjs';
 import { parseReadFilters } from '../shared/flags.mjs';
 import { emitLink } from './link.mjs';
@@ -97,7 +97,7 @@ export async function list(args) {
     // Full drain: accumulate all pages into a groups-shaped result.
     const accumulated = new Map();
     for (const scope of scopes) accumulated.set(scope, []);
-    await gatherStream(remote, scopes, {
+    const { byScope } = await gatherStream(remote, scopes, {
       max: surveyMax,
       since: surveySince,
       until: surveyUntil,
@@ -106,14 +106,7 @@ export async function list(args) {
         if (arr) for (const e of entries) if (keep(e)) arr.push(e);
       },
     });
-    const groups = [];
-    let total = 0;
-    for (const scope of scopes) {
-      const entries = accumulated.get(scope) || [];
-      total += entries.length;
-      groups.push({ scope, entries, error: null });
-    }
-    remoteResult = { groups, total };
+    remoteResult = streamGroups(byScope, accumulated);
   } else {
     remoteResult = await gather(remote, scopes, filters);
   }
@@ -147,6 +140,7 @@ export async function list(args) {
     );
 
     log('');
+    warnIncomplete(remoteSection.groups);
   }
 
   // Bounded, non-PII telemetry extras (counts + a boolean) — never a scope
@@ -176,9 +170,12 @@ function sectionJson(section) {
   return {
     available: true,
     total: section.total,
+    // `total` counts the entries returned; `complete: false` says it is not the whole scope.
+    complete: groupsComplete(section.groups),
     groups: (section.groups || []).map((g) => ({
       scope: g.scope,
       error: g.error || null,
+      incomplete: g.incomplete || null,
       // `gather()` already normalized these entries; no second pass needed.
       entries: g.entries,
     })),

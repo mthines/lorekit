@@ -225,8 +225,9 @@ deterministic hooks. The hooks inject context — they never write memory
 themselves; the write is still the model calling memory.write.
 
 ${c.bold('Hook modes')}
-  all         SessionStart (inject lessons) + PostToolUseFailure and Stop
-              (nudge you to record one). Preselected on a fresh install.
+  all         SessionStart (inject lessons), UserPromptSubmit (inject the few
+              that match your prompt) + PostToolUseFailure and Stop (nudge you
+              to record one). Preselected on a fresh install.
   read-only   SessionStart only — lessons are injected, nothing ever nudges.
   none        No hooks; the skills stay model-invoked only.
 

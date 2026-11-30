@@ -449,8 +449,9 @@ export async function install(args) {
   // 5b. Hooks — the deterministic layer the Claude plugin adds on top of the
   //     skill, firing the shared `lorekit hook` engine (which reads the same
   //     config). NONE of them write memory: SessionStart injects existing
-  //     lessons, PostToolUseFailure surfaces relevant ones plus a write nudge,
-  //     Stop fires the friction-gated retrospective nudge. All three only emit
+  //     lessons, UserPromptSubmit injects the ones matching the prompt,
+  //     PostToolUseFailure surfaces relevant ones plus a write nudge, Stop
+  //     fires the friction-gated retrospective nudge. All four only emit
   //     context — the write is still the model calling `memory.write`. The
   //     prompt copy below says exactly that, because a user who declines
   //     "automatic memory writing" would be declining something that never

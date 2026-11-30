@@ -110,7 +110,11 @@ which carries `source_agent`/`trigger`/`origin_*` for that reason (so `--json` s
 pure `matchesTags` lives in `lessons-pure.mjs` because the local store applies it too); a bare
 value flag, or a mode without its value flag, is a usage error rather than an unfiltered listing;
 `--all` drains all pages via `gatherStream`
-[default is single-page `gather()`]; `--max <n>` hard-caps entries surveyed [default 5000];
+[default is single-page `gather()`; `lint`/`dedupe` always drain]; a failed page is retried once,
+then its error lands on the scope group, and a drain that returns fewer rows than `listScopes()`
+counts [no cap, no date or key-prefix window] is reported: `incomplete: { expected, got }` per
+scope plus `complete: false` on the section in `--json` (`dedupe`: an `incomplete` list), and a
+`scan incomplete, got X of Y` line on stderr in text mode; `--max <n>` hard-caps entries surveyed [default 5000];
 `--since`/`--until <iso-date>` forward `created_since`/`created_until` to the REST request;
 independently builds BOTH stores via `src/shared/stores.mjs` + renders via the reusable
 `src/shared/lessons-view.mjs`, the seam all the `search`/`show`/`stats`/`diff` read commands stack

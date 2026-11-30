@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { CLAUDE_HOOK_EVENTS } from '../src/shared/config.mjs';
 
 const BIN = fileURLToPath(new URL('../bin/lorekit.mjs', import.meta.url));
 
@@ -30,6 +31,13 @@ test('per-command --help prints focused help for each command', () => {
     // Focused help is command-scoped, not the full top-level command list.
     assert.doesNotMatch(res.stdout, /shared persistent memory for coding agents/);
   }
+});
+
+test('install --help names every event hook mode `all` wires', () => {
+  const res = run(['install', '--help']);
+  const allMode = /^\s+all\s+([\s\S]*?)^\s+read-only/m.exec(res.stdout);
+  assert.ok(allMode, 'install --help documents the `all` hook mode');
+  for (const event of CLAUDE_HOOK_EVENTS) assert.match(allMode[1], new RegExp(event), `${event} missing`);
 });
 
 test('bare --help prints the top-level help', () => {

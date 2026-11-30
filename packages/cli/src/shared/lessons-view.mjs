@@ -7,7 +7,7 @@
 //
 // Kept separate from `list.mjs` on purpose: the offline/remote sectioned
 // rendering is a reusable seam, not a `list`-only detail. Zero-dependency.
-import { log, heading, status, c } from './util.mjs';
+import { log, err, heading, status, c } from './util.mjs';
 import { canonicalPrNumber } from './flags.mjs';
 // `resolvePrecedence` (the cross-scope merge) and `matchesQuery` (the literal
 // substring matcher) live in the dependency-free `lessons-pure.mjs` so the hook
@@ -494,10 +494,7 @@ export function lintGroups({ groups = [] } = {}, opts = {}) {
   const out = [];
   let total = 0;
   for (const g of groups) {
-    if (g.error) {
-      out.push({ scope: g.scope, error: g.error, findings: [] });
-      continue;
-    }
+    // A drain that failed part-way still lints the pages it did read.
     const findings = [];
     for (const e of g.entries || []) {
       for (const f of lintEntry(e, opts)) {
@@ -505,7 +502,7 @@ export function lintGroups({ groups = [] } = {}, opts = {}) {
         total += 1;
       }
     }
-    out.push({ scope: g.scope, error: null, findings });
+    out.push({ scope: g.scope, error: g.error || null, incomplete: g.incomplete || null, findings });
   }
   return { groups: out, total };
 }
@@ -732,6 +729,14 @@ export async function gather(store, scopes, filters = {}) {
   return { groups, total };
 }
 
+async function listPage(store, request) {
+  try {
+    return await store.list(request);
+  } catch (e) {
+    return { ok: false, networkError: (e && e.message) || 'error' };
+  }
+}
+
 // Default maximum entries to survey in a full-scope traversal. High enough to
 // cover almost every real scope; callers can raise or lower via `--max`.
 export const DEFAULT_MAX = 5000;
@@ -757,12 +762,15 @@ const STREAM_PAGE_LIMIT = 100;
 //   total     — exact aggregate from `listScopes()` when available (remote),
 //               else equal to `surveyed`.
 //   capped    — true when `max` stopped the walk before all pages were read.
-//   byScope   — `[{ scope, count, error }]` per scope (error=null on success).
+//   byScope   — `[{ scope, count, error, incomplete }]` per scope (error=null on
+//               success; incomplete=`{ expected, got }` when the store's
+//               aggregate count says the drain came back short, else null).
 //
 // A per-scope read failure is captured on `byScope`, never thrown — mirrors
-// `gather()`'s resilience contract. `LocalStore.list` returns everything in one
-// page (no `nextCursor`), so the loop naturally terminates after one iteration
-// offline and adds no overhead.
+// `gather()`'s resilience contract. A failed page is retried once before it
+// ends the scope. `LocalStore.list` returns everything in one page (no
+// `nextCursor`), so the loop naturally terminates after one iteration offline
+// and adds no overhead.
 export async function gatherStream(store, scopes, {
   max = DEFAULT_MAX,
   since,
@@ -788,7 +796,7 @@ export async function gatherStream(store, scopes, {
 
   for (const scope of scopes) {
     if (capped) {
-      byScope.push({ scope, count: 0, error: null });
+      byScope.push({ scope, count: 0, error: null, incomplete: null });
       continue;
     }
     let cursor = undefined;
@@ -803,19 +811,16 @@ export async function gatherStream(store, scopes, {
         break;
       }
       const pageLimit = Math.min(STREAM_PAGE_LIMIT, remaining);
-      let res;
-      try {
-        res = await store.list({
-          scope,
-          limit: pageLimit,
-          cursor,
-          ...(since ? { created_since: since } : {}),
-          ...(until ? { created_until: until } : {}),
-          ...(keyPrefix ? { key_prefix: keyPrefix } : {}),
-        });
-      } catch (e) {
-        res = { ok: false, networkError: (e && e.message) || 'error' };
-      }
+      const request = {
+        scope,
+        limit: pageLimit,
+        cursor,
+        ...(since ? { created_since: since } : {}),
+        ...(until ? { created_until: until } : {}),
+        ...(keyPrefix ? { key_prefix: keyPrefix } : {}),
+      };
+      let res = await listPage(store, request);
+      if (!res || res.ok === false) res = await listPage(store, request);
       if (!res || res.ok === false) {
         scopeError = describeError(res);
         break;
@@ -835,7 +840,12 @@ export async function gatherStream(store, scopes, {
         break;
       }
     }
-    byScope.push({ scope, count: scopeCount, error: scopeError });
+    // A date or key-prefix window legitimately returns fewer rows than the
+    // scope's aggregate, and `max` stopping the walk is the caller's request.
+    const expected = scopeCountMap?.get(scope);
+    const comparable = !since && !until && !keyPrefix && !capped && typeof expected === 'number';
+    const incomplete = comparable && scopeCount < expected ? { expected, got: scopeCount } : null;
+    byScope.push({ scope, count: scopeCount, error: scopeError, incomplete });
   }
 
   // Derive total: use the aggregate when available (remote), else surveyed.
@@ -848,6 +858,33 @@ export async function gatherStream(store, scopes, {
   }
 
   return { surveyed, total, capped, byScope };
+}
+
+// A `gatherStream` drain as `gather()`-shaped groups: each scope keeps the
+// entries its caller accumulated plus the drain's `error` and `incomplete`.
+export function streamGroups(byScope, accumulated) {
+  const groups = [];
+  let total = 0;
+  for (const s of byScope) {
+    const entries = accumulated.get(s.scope) || [];
+    total += entries.length;
+    groups.push({ scope: s.scope, entries, error: s.error, incomplete: s.incomplete });
+  }
+  return { groups, total };
+}
+
+// One stderr line per scope whose drain came back short of the store's count.
+export function warnIncomplete(groups = [], label = 'Remote') {
+  for (const g of groups) {
+    if (!g.incomplete) continue;
+    const why = g.error ? ` (${g.error})` : '';
+    err(`${c.yellow('!')} ${label} ${g.scope}: scan incomplete, got ${g.incomplete.got} of ${g.incomplete.expected} entries${why}`);
+  }
+}
+
+// Whether every group was read in full — false on a read error or a short drain.
+export function groupsComplete(groups = []) {
+  return groups.every((g) => !g.error && !g.incomplete);
 }
 
 // Token-blocking near-duplicate clustering — a performance-bounded alternative
@@ -957,10 +994,7 @@ export function renderSection(header, section) {
 
   for (const g of printable) {
     log(`  ${c.bold(g.scope)}`);
-    if (g.error) {
-      log(`    ${c.yellow('!')} ${c.dim(g.error)}`);
-      continue;
-    }
+    if (g.error) log(`    ${c.yellow('!')} ${c.dim(g.error)}`);
     for (const e of g.entries) {
       const when = e.updated ? `  ${c.dim(`(updated ${shortDate(e.updated)})`)}` : '';
       // Taxonomy badge — the kind (and host, when known) so the three families
