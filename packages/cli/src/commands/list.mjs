@@ -13,7 +13,7 @@ import { resolveProjectRoot } from '../shared/config.mjs';
 import { deriveScope } from '../shared/scope.mjs';
 import { resolveDenies } from '../shared/control.mjs';
 import { resolveStores, remoteUnavailableReason } from '../shared/stores.mjs';
-import { scopeList, gather, gatherStream, renderSection, entryFilter, DEFAULT_MAX } from '../shared/lessons-view.mjs';
+import { scopeList, gather, gatherStream, streamGroups, warnIncomplete, warnCapped, groupsComplete, renderSection, entryFilter, DEFAULT_MAX } from '../shared/lessons-view.mjs';
 import { resolveAppBase, mostSpecificScope } from '../shared/deeplink-pure.mjs';
 import { parseReadFilters } from '../shared/flags.mjs';
 import { emitLink } from './link.mjs';
@@ -97,7 +97,7 @@ export async function list(args) {
     // Full drain: accumulate all pages into a groups-shaped result.
     const accumulated = new Map();
     for (const scope of scopes) accumulated.set(scope, []);
-    await gatherStream(remote, scopes, {
+    const drain = await gatherStream(remote, scopes, {
       max: surveyMax,
       since: surveySince,
       until: surveyUntil,
@@ -106,14 +106,7 @@ export async function list(args) {
         if (arr) for (const e of entries) if (keep(e)) arr.push(e);
       },
     });
-    const groups = [];
-    let total = 0;
-    for (const scope of scopes) {
-      const entries = accumulated.get(scope) || [];
-      total += entries.length;
-      groups.push({ scope, entries, error: null });
-    }
-    remoteResult = { groups, total };
+    remoteResult = streamGroups(drain, accumulated);
   } else {
     remoteResult = await gather(remote, scopes, filters);
   }
@@ -131,7 +124,7 @@ export async function list(args) {
       };
 
   if (args.json) {
-    log(JSON.stringify(buildJson({ root, scopes, offlineSection, remoteSection }), null, 2));
+    log(JSON.stringify(buildJson({ root, scopes, offlineSection, remoteSection, drained: surveyAll }), null, 2));
   } else {
     heading('LoreKit memories');
     log(`  project: ${c.dim(root)}`);
@@ -147,6 +140,8 @@ export async function list(args) {
     );
 
     log('');
+    warnIncomplete(remoteSection.groups);
+    warnCapped(remoteSection, surveyMax);
   }
 
   // Bounded, non-PII telemetry extras (counts + a boolean) — never a scope
@@ -165,20 +160,23 @@ export async function list(args) {
 
 // The `--json` payload: normalized groups per section so a script gets the same
 // shape regardless of which store an entry came from.
-function buildJson({ root, scopes, offlineSection, remoteSection }) {
-  return { root, scopes, offline: sectionJson(offlineSection), remote: sectionJson(remoteSection) };
+function buildJson({ root, scopes, offlineSection, remoteSection, drained }) {
+  return { root, scopes, offline: sectionJson(offlineSection, drained), remote: sectionJson(remoteSection, drained) };
 }
 
-function sectionJson(section) {
+function sectionJson(section, drained) {
   if (!section.available) {
     return { available: false, reason: section.reason, total: 0, groups: [] };
   }
   return {
     available: true,
     total: section.total,
+    // A single page cannot tell whether it is the whole scope, so `complete` is only set on a `--all` drain.
+    ...(drained ? { complete: groupsComplete(section) } : {}),
     groups: (section.groups || []).map((g) => ({
       scope: g.scope,
       error: g.error || null,
+      incomplete: g.incomplete || null,
       // `gather()` already normalized these entries; no second pass needed.
       entries: g.entries,
     })),

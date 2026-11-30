@@ -17,7 +17,7 @@ import { resolveProjectRoot } from '../shared/config.mjs';
 import { deriveScope } from '../shared/scope.mjs';
 import { resolveDenies } from '../shared/control.mjs';
 import { resolveStores, remoteUnavailableReason } from '../shared/stores.mjs';
-import { scopeList, gather, gatherStream, lintGroups, DEFAULT_MAX } from '../shared/lessons-view.mjs';
+import { scopeList, gather, gatherStream, streamGroups, warnIncomplete, warnCapped, groupsComplete, lintGroups, DEFAULT_MAX } from '../shared/lessons-view.mjs';
 import { log, heading, status, c } from '../shared/util.mjs';
 
 export async function lint(args) {
@@ -60,7 +60,7 @@ export async function lint(args) {
     // Stream all pages, accumulating entries per scope for linting.
     const accumulated = new Map();
     for (const scope of scopes) accumulated.set(scope, []);
-    await gatherStream(remote, scopes, {
+    const drain = await gatherStream(remote, scopes, {
       max: surveyMax,
       since: surveySince,
       until: surveyUntil,
@@ -69,15 +69,8 @@ export async function lint(args) {
         if (arr) for (const e of entries) arr.push(e);
       },
     });
-    // Build a gather()-shaped result so lintGroups can consume it unchanged.
-    const groups = [];
-    let total = 0;
-    for (const scope of scopes) {
-      const entries = accumulated.get(scope) || [];
-      total += entries.length;
-      groups.push({ scope, entries, error: null });
-    }
-    remoteResult = lintGroups({ groups, total });
+    const streamed = streamGroups(drain, accumulated);
+    remoteResult = { ...lintGroups(streamed), capped: streamed.capped };
   }
 
   const offlineSection = localDenied
@@ -117,6 +110,8 @@ export async function lint(args) {
       log(`  ${c.yellow('!')} ${totalFindings} lint issue${plural} found`);
     }
     log('');
+    warnIncomplete(remoteSection.groups);
+    warnCapped(remoteSection, surveyMax);
   }
 
   // Exit non-zero when findings exist so `lint` is usable as a CI gate. An
@@ -134,7 +129,7 @@ export async function lint(args) {
 
 // Render one store's findings, grouped by scope: `key  rule — message` per
 // finding. A scope with no findings and no error is omitted; a read error is
-// surfaced in place (its entries couldn't be linted).
+// surfaced in place (entries read before it are still linted).
 function renderLintSection(header, section) {
   heading(header.title);
   if (header.subtitle) log(`  ${c.dim(header.subtitle)}`);
@@ -152,10 +147,7 @@ function renderLintSection(header, section) {
 
   for (const g of printable) {
     log(`  ${c.bold(g.scope)}`);
-    if (g.error) {
-      log(`    ${c.yellow('!')} ${c.dim(g.error)}`);
-      continue;
-    }
+    if (g.error) log(`    ${c.yellow('!')} ${c.dim(g.error)}`);
     for (const f of g.findings) {
       log(`    ${c.yellow('•')} ${g.scope}::${f.key}  ${c.dim(`[${f.rule}]`)} ${f.message}`);
     }
@@ -183,9 +175,12 @@ function sectionJson(section) {
   return {
     available: true,
     total: section.total,
+    // `complete: false` means `total` covers only the entries that were read.
+    complete: groupsComplete(section),
     scopes: (section.groups || []).map((g) => ({
       scope: g.scope,
       error: g.error || null,
+      incomplete: g.incomplete || null,
       findings: g.findings,
     })),
   };

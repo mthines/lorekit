@@ -263,6 +263,18 @@ lorekit list --json          # structured { offline, remote } payload for script
 `--endpoint` / `--token` override the remote connection; `--store` overrides the
 local project-tier directory.
 
+`list --all`, `lint` and `dedupe` page through the whole remote scope. A page
+that still fails after one retry is reported on its scope (and on stderr as
+`scan failed` in `list --all` and `lint`), and when the drain
+returns fewer lessons than the store counts for that scope (with no `--max`,
+`--since`, `--until` or `--key-prefix` narrowing it), stderr says
+`scan incomplete, got X of Y` and `--json` carries `incomplete: { expected, got }`
+on the scope (plus `complete: false` on the section; `dedupe` lists them under
+`incomplete`). When `--max` (default 5000) stops the drain, `complete` is false
+and `list --all` and `lint` print `scan stopped at <max> entries` on stderr. A
+single-page `list --json` omits `complete`, since one page cannot tell. The exit
+code does not change.
+
 ### `lorekit search` (alias `grep`)
 
 Full-text search across the same applicable scopes and the same two stores as

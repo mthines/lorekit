@@ -15,7 +15,7 @@ import { resolveProjectRoot, readLorekitJson } from '../shared/config.mjs';
 import { deriveScope } from '../shared/scope.mjs';
 import { resolveDenies } from '../shared/control.mjs';
 import { resolveStores, remoteUnavailableReason } from '../shared/stores.mjs';
-import { scopeList, gather, gatherStream, clusterDuplicates, clusterDuplicatesBlocked, clusterByKeyPattern, compileKeyPattern, DEFAULT_MAX } from '../shared/lessons-view.mjs';
+import { scopeList, gather, gatherStream, warnIncomplete, clusterDuplicates, clusterDuplicatesBlocked, clusterByKeyPattern, compileKeyPattern, DEFAULT_MAX } from '../shared/lessons-view.mjs';
 import { resolveRecurrenceClass } from '../shared/recurrence-clusters.mjs';
 import { log, heading, status, err, c } from '../shared/util.mjs';
 
@@ -145,10 +145,9 @@ export async function dedupe(args) {
   // Stream-accumulate entries up to DEDUPE_POP_CAP and note when capped.
   async function streamAccumulate(store) {
     const accumulated = [];
-    const errored = [];
     let popCapped = false;
 
-    await gatherStream(store, scopes, {
+    const { byScope } = await gatherStream(store, scopes, {
       max: surveyMax,
       since: surveySince,
       until: surveyUntil,
@@ -165,7 +164,9 @@ export async function dedupe(args) {
       },
     });
 
-    return { entries: accumulated, errored, popCapped };
+    const errored = byScope.filter((s) => s.error).map(({ scope, error }) => ({ scope, error }));
+    const incomplete = byScope.filter((s) => s.incomplete);
+    return { entries: accumulated, errored, incomplete, popCapped };
   }
 
   const buildSection = async (store, local) => {
@@ -206,13 +207,14 @@ export async function dedupe(args) {
         popCapped,
       };
     }
-    const { entries, errored, popCapped } = await streamAccumulate(store);
+    const { entries, errored, incomplete, popCapped } = await streamAccumulate(store);
     return {
       available: true,
       clusters: attachRecurrenceClasses(
         byKeyMode ? clusterByKeyPattern(entries, keyPattern) : clusterDuplicatesBlocked(entries, threshold),
       ),
       errored,
+      incomplete,
       popCapped,
     };
   };
@@ -274,6 +276,7 @@ export async function dedupe(args) {
       log(`  ${c.yellow('!')} ${total} duplicate cluster${plural} found`);
     }
     log('');
+    if (remoteSection.available) warnIncomplete(remoteSection.incomplete);
   }
 
   // Bounded, non-PII telemetry extras — counts + a boolean, never a scope
@@ -341,7 +344,7 @@ function renderDedupeSection(header, section) {
 // The `--json` payload: `{ root, scopes, mode, threshold|keyPattern, offline,
 // remote }`. In value mode (`mode: "value"`) each cluster carries `minSimilarity`
 // / `maxSimilarity`; in key-shape mode (`mode: "key"`) each carries `keyGroup`.
-// Each store is a `{ available, clusters, errored }` record (or an unavailable note).
+// Each store is a `{ available, clusters, errored, incomplete }` record (or an unavailable note).
 function buildJson({ root, scopes, threshold, byKeyMode, keyPattern, offlineSection, remoteSection }) {
   return {
     root,
@@ -361,5 +364,6 @@ function sectionJson(section) {
     available: true,
     clusters: section.clusters,
     errored: section.errored || [],
+    incomplete: (section.incomplete || []).map((s) => ({ scope: s.scope, ...s.incomplete })),
   };
 }

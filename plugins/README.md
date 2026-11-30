@@ -17,7 +17,7 @@ and differ only in the thin, declarative config that wires it to each host.
 
 | Bundle | Read on start | Failure / retrospective | Notes |
 |--------|---------------|-------------------------|-------|
-| [`lorekit-claude`](./lorekit-claude/) | `SessionStart` hook | `PostToolUseFailure` + `Stop` hooks | Full Claude Code plugin (skill + hooks + MCP). Installable via the marketplace. |
+| [`lorekit-claude`](./lorekit-claude/) | `SessionStart` hook (+ `UserPromptSubmit` per prompt) | `PostToolUseFailure` + `Stop` hooks | Full Claude Code plugin (skill + hooks + MCP). Installable via the marketplace. |
 | [`lorekit-cursor`](./lorekit-cursor/) | rule (`beforeSubmitPrompt` best-effort) | `stop` hook | Cursor has no session-start / post-exec-result events; the rule carries the read path. |
 | [`lorekit-codex`](./lorekit-codex/) | `SessionStart` hook | `PostToolUse` + `Stop` hooks | Experimental (feature-flagged); `AGENTS.md` fallback included. |
 
