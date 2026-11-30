@@ -12658,6 +12658,38 @@ begin
 end;
 $$;
 
+-- ── 127. read counting locks rows in one order (00127) ──
+-- Two concurrent `lorekit_record_memory_reads` calls over overlapping ids,
+-- ranked in opposite orders, deadlocked under 00104 (hot rows, an 8 s statement
+-- timeout, counters lost). One transaction cannot race itself, so this pins the
+-- two properties the fix rests on: the lock step is ordered by primary key, and
+-- an id repeated in the array is counted once and no longer drops the rollup.
+do $$
+declare
+  v_user uuid := '00000000-0000-0000-0000-0000000000f2';  -- seeded in auth.users above (§123)
+  v_a    uuid;
+  v_b    uuid;
+begin
+  assert (select prosrc ~ 'order by id for update' from pg_proc
+           where oid = 'public.lorekit_record_memory_reads(uuid[], text, text)'::regprocedure),
+    '127 AC-1: lorekit_record_memory_reads must lock memories in primary-key order before updating';
+
+  insert into memories (user_id, scope, key, value) values (v_user, 'global', 'lock-order-127-a', 'v')
+    returning id into v_a;
+  insert into memories (user_id, scope, key, value) values (v_user, 'global', 'lock-order-127-b', 'v')
+    returning id into v_b;
+
+  -- Ranked in descending id order, with a repeated id.
+  perform lorekit_record_memory_reads(
+    array[greatest(v_a, v_b), least(v_a, v_b), greatest(v_a, v_b)], 'bulk', null);
+
+  assert (select count(*) = 2 and bool_and(read_count = 1) from memories where id in (v_a, v_b)),
+    '127 AC-2a: each distinct id must move read_count by exactly 1';
+  assert (select count(*) = 2 and bool_and(count = 1) from memory_read_daily where memory_id in (v_a, v_b)),
+    '127 AC-2b: the daily rollup must record each distinct id once, repeated id included';
+end;
+$$;
+
 rollback;
 
 \echo 'migrations.test.sql: all assertions passed'
