@@ -1,5 +1,6 @@
 // Tiny zero-dependency console helpers. No colors when not a TTY (CI-friendly).
 import process from 'node:process';
+import { noteErrorText } from '../telemetry/failure.mjs';
 
 const useColor = process.stdout.isTTY && process.env.NO_COLOR === undefined;
 
@@ -46,6 +47,8 @@ export function log(msg = '') {
 }
 
 export function err(msg = '') {
+  // Feed the failure classifier (closed type only; the text is never kept).
+  noteErrorText(msg);
   writers.err(`${msg}\n`);
 }
 

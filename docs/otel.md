@@ -836,6 +836,8 @@ account-linkable dimension and its opt-out):
 | `lorekit.cli.command` | `install` | Bounded: `install` \| `uninstall` \| `doctor` \| `list` \| `search` \| `show` \| `stats` \| `scopes` \| `diff` \| `tree` \| `lint` \| `dedupe` \| `obligations` \| `link` \| `migrate` \| `hook` \| `mcp` (the last two on the counter only) |
 | `lorekit.cli.outcome` | `ok` | `ok` \| `failure` \| `error` — `failure` is a command that RAN and reported a negative verdict (a failing `doctor` check, a `lint` finding); `error` is a crash. Always `ok` on the metered path, which counts the invocation rather than its verdict |
 | `lorekit.cli.exit_code` | `0` | Command exit code |
+| `error.type` | `timeout` | Failed runs only (non-zero exit or crash). Closed set: `usage` \| `validation` \| `auth` \| `not_found` \| `conflict` \| `rate_limited` \| `timeout` \| `server` \| `network` \| `unknown`. Classified from the HTTP status / transport error `restFetch` saw, else the stderr line the command printed (matched against patterns and dropped), else a thrown error's `code`/`name`. See [CLI failure classification](#cli-failure-classification) |
+| `http.response.status_code` | `403` | Failed runs only, and only when the store layer saw an HTTP response |
 | `lorekit.cli.flag.<name>` | `true` | Only when set; allow-list: `global`, `project`, `deep`, `yes`, `force`, `no-hooks`, `json`, `link` |
 | `lorekit.cli.hooks_mode` | `all` | `install` only. Bounded: `all` \| `read-only` \| `none` \| `custom` — which hook wiring the run resolved to (from the flag, the prompt, or the detected state). Counts the CHOICE, not the `--no-hooks` flag |
 | `lorekit.hook.event` | `SessionStart` | `hook` counter only. The host hook event that fired (`SessionStart`, `Stop`, `UserPromptSubmit`, …) — a bounded set defined by the host framework |
@@ -888,15 +890,21 @@ Cardinality: `user.id` rides on the counter as well as the span, so its series
 count scales with real users. That is inherent to differentiating them, and it is
 why no further identity dimension belongs on the metric.
 
-**`STATUS_CODE_ERROR` is reserved for a CRASH.** A command that ran to completion
-and exited non-zero — `doctor` finding a failing check, `lint` finding what it
-was asked to look for — keeps the same `STATUS_CODE_OK` span status a successful
-run gets, and reports `lorekit.cli.outcome=failure`. Only an unhandled throw sets
-`STATUS_CODE_ERROR` (with a bounded, non-PII `errorLabel` message). This keeps
-the `cli` service's
-error rate a measure of the CLI being broken rather than of an unhealthy user
-environment: query failing runs on `lorekit.cli.outcome` / `lorekit.cli.exit_code`,
-never on the span status.
+**A failed command sets `STATUS_CODE_ERROR`.** A crash (`outcome=error`) and a
+command that ran and exited non-zero (`outcome=failure`) both export an ERROR
+span status with a message, and both carry `error.type`. `outcome` and
+`exit_code` are unchanged, so a query that separates a reported verdict from a
+crash keeps working on them.
+
+<a id="cli-failure-classification"></a>
+**CLI failure classification.** The span message for a non-zero exit is
+`<command> failed: <error.type>[ (HTTP <status>)]`, capped at 80 characters and
+built only from the command name, the closed `error.type` and a numeric status.
+The free text a command prints (which can hold a lesson key, a path, a token
+fragment or a scope) is matched against patterns in
+`packages/cli/src/telemetry/failure.mjs` and then dropped; it is never stored or
+exported. A crash keeps its `errorLabel` message (an error `code` or constructor
+name, never `e.message`).
 
 **Opt-out / config:**
 
