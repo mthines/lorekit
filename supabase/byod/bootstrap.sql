@@ -27663,8 +27663,10 @@ on conflict (version) do nothing;
 -- WHAT. Take the `memories` row locks first, in primary-key order, with
 -- `for update`; then run the same update. Insert the rollup rows from a
 -- de-duplicated, id-ordered set, so the rollup upserts also lock in one order
--- and an id repeated in the array no longer makes the whole upsert fail
--- ("cannot affect row a second time", swallowed, rollup lost).
+-- and an id repeated in the array no longer makes the upsert fail ("cannot
+-- affect row a second time"): under 00104 that error was swallowed by the
+-- handler below, which also rolled back the counter update before it, so the
+-- whole call recorded nothing.
 --
 -- Measured on a local Postgres 17, 12 concurrent clients, 100 hot ids per
 -- call, 8 s statement timeout, `memories` with the production index set:
