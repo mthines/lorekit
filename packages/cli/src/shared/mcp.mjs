@@ -363,7 +363,7 @@ export function isSessionKind(value) {
  * X-LoreKit-Deployment-Environment when DEPLOYMENT_ENVIRONMENT (or
  * OTEL_DEPLOYMENT_ENVIRONMENT) is set. It lets a smoke/test run tell the edge to
  * report `deployment.environment.name` for that request — the edge honours only
- * the synthetic `test` value, so real traffic (no env set) is never tagged and a
+ * the synthetic `test` and `test-baseline` values, so real traffic (no env set) is never tagged and a
  * caller can never relabel itself as another real environment. This is the SAME
  * value `resolveDeploymentEnvironment` (packages/cli/src/telemetry.mjs) puts on
  * the CLI's own resource, so one `DEPLOYMENT_ENVIRONMENT=test` marks both the CLI
@@ -422,7 +422,7 @@ export async function restFetch(baseUrl, token, path, { method = 'GET', body, ti
     // smoke sets it to `test`), tell the edge to report that
     // `deployment.environment.name` for this request so Dash0 can filter synthetic
     // smoke traffic apart from real usage. Absent env ⇒ no header ⇒ existing
-    // behaviour unchanged. The edge honours only `test` (see otel.ts).
+    // behaviour unchanged. The edge honours only `test` and `test-baseline` (see otel.ts).
     const runEnv = normalizeRunEnvironment(
       process.env.DEPLOYMENT_ENVIRONMENT ?? process.env.OTEL_DEPLOYMENT_ENVIRONMENT,
     );

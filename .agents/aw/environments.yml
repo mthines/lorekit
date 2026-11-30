@@ -4,6 +4,9 @@
 # and the local Supabase stack runs on a developer machine only.
 version: 1
 environments:
+  cli-release:
+    # The published @lorekit/cli: run the `cli` probe with `probe.mjs --run cli --env cli-release`; it installs each release into a local cache and runs its binary. url is unused by command probes.
+    url: https://lorekit.io
   local:
     url: http://localhost:3000
     stack:

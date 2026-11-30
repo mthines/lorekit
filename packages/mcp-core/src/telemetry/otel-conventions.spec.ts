@@ -327,9 +327,9 @@ describe('smoke test-run marker — the deployment-environment charset/bound sta
     expect(src, `${rel} must bound the value length at 64 chars`).toMatch(/\.length\s*(?:<=|>)\s*64/);
   });
 
-  it('the edge honours exactly the synthetic value `test`, which the charset admits', () => {
+  it('the edge honours exactly the synthetic values `test` and `test-baseline`, which the charset admits', () => {
     const otel = read('supabase/functions/_shared/telemetry/otel.ts');
-    expect(otel).toMatch(/HEADER_ENV_ALLOWLIST\s*=\s*new Set\(\['test'\]\)/);
+    expect(otel).toMatch(/HEADER_ENV_ALLOWLIST\s*=\s*new Set\(\['test', 'test-baseline'\]\)/);
   });
 });
 

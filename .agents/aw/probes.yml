@@ -1,0 +1,52 @@
+version: 1
+# Paired probe: each round runs the release under test and the release before it back to back,
+# in the order baseline, test, test, baseline, so backend drift lands on both arms equally.
+# Routes ending in @baseline are the control arm; compare `<route>` against `<route>@baseline` from the same window.
+defaults:
+  tag:
+    span_filter: { deployment.environment.name: test }
+  warmup: { requests: 1, discard: true }
+  budget: { max_rpm: 40 }
+  rounds: 10
+probes:
+  cli:
+    covers: [lorekit.cli.list, lorekit.cli.search, lorekit.cli.show]
+    fixtures:
+      setup: .agents/aw/scripts/probe/cli-version.sh
+    requests:
+      - name: list-baseline
+        command: { run: ".agents/aw/scripts/probe/cli-call.sh {fixture.baseline_bin} test-baseline '.remote.available and ([.remote.groups[].error] | all(. == null)) and .remote.total > 0' list --scope repo::mthines/lorekit" }
+        route: lorekit.cli.list@baseline
+      - name: list-test
+        command: { run: ".agents/aw/scripts/probe/cli-call.sh {fixture.bin} test '.remote.available and ([.remote.groups[].error] | all(. == null)) and .remote.total > 0' list --scope repo::mthines/lorekit" }
+        route: lorekit.cli.list
+      - name: list-test
+        command: { run: ".agents/aw/scripts/probe/cli-call.sh {fixture.bin} test '.remote.available and ([.remote.groups[].error] | all(. == null)) and .remote.total > 0' list --scope repo::mthines/lorekit" }
+        route: lorekit.cli.list
+      - name: list-baseline
+        command: { run: ".agents/aw/scripts/probe/cli-call.sh {fixture.baseline_bin} test-baseline '.remote.available and ([.remote.groups[].error] | all(. == null)) and .remote.total > 0' list --scope repo::mthines/lorekit" }
+        route: lorekit.cli.list@baseline
+      - name: search-baseline
+        command: { run: ".agents/aw/scripts/probe/cli-call.sh {fixture.baseline_bin} test-baseline '.remote.available and ([.remote.groups[].error] | all(. == null)) and .remote.total > 0' search telemetry" }
+        route: lorekit.cli.search@baseline
+      - name: search-test
+        command: { run: ".agents/aw/scripts/probe/cli-call.sh {fixture.bin} test '.remote.available and ([.remote.groups[].error] | all(. == null)) and .remote.total > 0' search telemetry" }
+        route: lorekit.cli.search
+      - name: search-test
+        command: { run: ".agents/aw/scripts/probe/cli-call.sh {fixture.bin} test '.remote.available and ([.remote.groups[].error] | all(. == null)) and .remote.total > 0' search telemetry" }
+        route: lorekit.cli.search
+      - name: search-baseline
+        command: { run: ".agents/aw/scripts/probe/cli-call.sh {fixture.baseline_bin} test-baseline '.remote.available and ([.remote.groups[].error] | all(. == null)) and .remote.total > 0' search telemetry" }
+        route: lorekit.cli.search@baseline
+      - name: show-baseline
+        command: { run: ".agents/aw/scripts/probe/cli-call.sh {fixture.baseline_bin} test-baseline '.remote.error == null and .remote.found == true' show global::aw-verify-report-no-shot-paths-in-details" }
+        route: lorekit.cli.show@baseline
+      - name: show-test
+        command: { run: ".agents/aw/scripts/probe/cli-call.sh {fixture.bin} test '.remote.error == null and .remote.found == true' show global::aw-verify-report-no-shot-paths-in-details" }
+        route: lorekit.cli.show
+      - name: show-test
+        command: { run: ".agents/aw/scripts/probe/cli-call.sh {fixture.bin} test '.remote.error == null and .remote.found == true' show global::aw-verify-report-no-shot-paths-in-details" }
+        route: lorekit.cli.show
+      - name: show-baseline
+        command: { run: ".agents/aw/scripts/probe/cli-call.sh {fixture.baseline_bin} test-baseline '.remote.error == null and .remote.found == true' show global::aw-verify-report-no-shot-paths-in-details" }
+        route: lorekit.cli.show@baseline
