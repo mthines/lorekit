@@ -115,7 +115,7 @@ async function measure(withIndex) {
   await c.query('vacuum analyze mic.memories');
   const ids = (await c.query('select id from mic.memories order by key')).rows.map((r) => r.id);
   await c.query('vacuum mic.memories');
-  await c.query('checkpoint').catch(() => {}); // superuser only; the comparison is still fair without it
+  await c.query('checkpoint').catch(() => undefined); // superuser only; the comparison is still fair without it
   const lsn = (await c.query('select pg_current_wal_lsn() l')).rows[0].l;
   const t0 = process.hrtime.bigint();
   for (let i = 0; i < 20; i++) {
