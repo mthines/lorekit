@@ -701,17 +701,17 @@ function faasNameFrom(operationName: string): string {
 
 /**
  * Values the `X-LoreKit-Deployment-Environment` request header is allowed to set
- * `deployment.environment.name` to. Restricted to the single SYNTHETIC value
- * `test` on purpose: LoreKit's own smoke suites send it (the CLI forwards
- * `DEPLOYMENT_ENVIRONMENT`, the REST/MCP smoke specs send it directly) so a
- * deploy-pipeline run's server spans are tagged `test` and filter apart from
- * real traffic in Dash0. A caller can therefore only mark its own traffic as
+ * `deployment.environment.name` to. Restricted to SYNTHETIC values on purpose:
+ * LoreKit's own smoke suites send `test` (the CLI forwards
+ * `DEPLOYMENT_ENVIRONMENT`, the REST/MCP smoke specs send it directly), and the
+ * CLI release probe's control arm sends `test-baseline`, so their server spans
+ * filter apart from real traffic in Dash0. A caller can therefore only mark its own traffic as
  * synthetic — never relabel itself as `production`/`preview` — so the header can
  * hide a caller's own spans from an env=production view but can never forge a
  * different real environment. It changes only an observability tag: no auth,
  * tenancy, limit, or behaviour depends on it.
  */
-const HEADER_ENV_ALLOWLIST = new Set(['test']);
+const HEADER_ENV_ALLOWLIST = new Set(['test', 'test-baseline']);
 
 /**
  * Resolve a caller-supplied `deployment.environment.name` override from the
