@@ -153,6 +153,11 @@ describe('drain commands surface a failed page', () => {
     assert.match(errOut, new RegExp(`${SCOPE}: scan incomplete, got 100 of 250`));
   });
 
+  test('list --all with --since warns on stderr when a page fails', async () => {
+    const { errOut } = await runAgainstFlakyRemote(list, { all: true, since: '2020-01-01' });
+    assert.match(errOut, new RegExp(`${SCOPE}: scan failed \\(.*Internal server error`));
+  });
+
   test('lint --json carries the page error and an incomplete record', async () => {
     const { out } = await runAgainstFlakyRemote(lint, { json: true });
     const remote = JSON.parse(out).remote;

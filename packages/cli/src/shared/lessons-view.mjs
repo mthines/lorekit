@@ -873,12 +873,16 @@ export function streamGroups({ byScope, capped }, accumulated) {
   return { groups, total, capped };
 }
 
-// One stderr line per scope whose drain came back short of the store's count.
+// One stderr line per scope whose drain came back short of the store's count,
+// or failed where no count was comparable.
 export function warnIncomplete(groups = [], label = 'Remote') {
   for (const g of groups) {
-    if (!g.incomplete) continue;
-    const why = g.error ? ` (${g.error})` : '';
-    err(`${c.yellow('!')} ${label} ${g.scope}: scan incomplete, got ${g.incomplete.got} of ${g.incomplete.expected} entries${why}`);
+    if (g.incomplete) {
+      const why = g.error ? ` (${g.error})` : '';
+      err(`${c.yellow('!')} ${label} ${g.scope}: scan incomplete, got ${g.incomplete.got} of ${g.incomplete.expected} entries${why}`);
+    } else if (g.error) {
+      err(`${c.yellow('!')} ${label} ${g.scope}: scan failed (${g.error})`);
+    }
   }
 }
 

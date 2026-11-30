@@ -264,7 +264,8 @@ lorekit list --json          # structured { offline, remote } payload for script
 local project-tier directory.
 
 `list --all`, `lint` and `dedupe` page through the whole remote scope. A page
-that still fails after one retry is reported on its scope, and when the drain
+that still fails after one retry is reported on its scope (and on stderr as
+`scan failed` in `list --all` and `lint`), and when the drain
 returns fewer lessons than the store counts for that scope (with no `--max`,
 `--since`, `--until` or `--key-prefix` narrowing it), stderr says
 `scan incomplete, got X of Y` and `--json` carries `incomplete: { expected, got }`
