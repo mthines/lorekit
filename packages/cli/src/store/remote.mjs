@@ -19,6 +19,15 @@
 // no longer a transport for this store.
 // Zero-dependency.
 import { restFetch, mcpToRestBase } from '../shared/mcp.mjs';
+
+/**
+ * Client budget for the public `/health` connectivity probe. It MUST exceed the api's `/health`
+ * database deadline (10 s, `DB_HEALTH_DEADLINE_MS_DEFAULT` in supabase/functions/_shared/db/db-deadline.ts):
+ * with a shorter client budget a slow-but-working database aborted the probe client-side and
+ * `doctor` reported `FAIL connectivity` (the production onboarding smoke, 2026-11-30 18:22 UTC),
+ * whereas a real hang now returns the api's classified 504 within 10 s and `doctor` reports a warning.
+ */
+export const HEALTH_PROBE_TIMEOUT_MS = 15_000;
 import { rememberAccountId } from '../telemetry/telemetry-identity.mjs';
 import { getActiveTraceparent } from '../telemetry/telemetry.mjs';
 import { withReadFields } from './entry-fields.mjs';
@@ -1010,7 +1019,7 @@ class RemoteStore {
     const tp = this._tp();
     try {
       const res = await fetch(healthUrl, {
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(HEALTH_PROBE_TIMEOUT_MS),
         ...(tp ? { headers: { traceparent: tp } } : {}),
       });
       return { ok: res.ok, httpStatus: res.status };
