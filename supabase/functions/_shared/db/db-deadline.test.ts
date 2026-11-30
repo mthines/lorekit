@@ -109,8 +109,8 @@ Deno.test('a caller abort stays an abort, not a db timeout', async () => {
 });
 
 Deno.test('/health uses a shorter deadline than ordinary calls, and both are env-overridable', () => {
-  assertEquals(DB_DEADLINE_MS_DEFAULT, 10_000);
-  assert(DB_HEALTH_DEADLINE_MS_DEFAULT >= 3_000 && DB_HEALTH_DEADLINE_MS_DEFAULT <= 5_000);
+  assertEquals(DB_DEADLINE_MS_DEFAULT, 30_000); // re-tuned from 10_000: above the 10-40 s healthy burst tail
+  assertEquals(DB_HEALTH_DEADLINE_MS_DEFAULT, 10_000); // re-tuned from 4_000: a slow-but-working DB must not fail the probe
   assert(DB_HEALTH_DEADLINE_MS_DEFAULT < DB_DEADLINE_MS_DEFAULT);
   assertEquals(resolveDeadlineMs('X', 10_000, () => '2500'), 2500);
   assertEquals(resolveDeadlineMs('X', 10_000, () => 'garbage'), 10_000);
