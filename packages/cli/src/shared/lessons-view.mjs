@@ -886,10 +886,10 @@ export function warnIncomplete(groups = [], label = 'Remote') {
   }
 }
 
-// One stderr line when `max` stopped a drain, since the scopes after it were never read.
+// One stderr line when `max` stopped a drain, since what came after it was never read.
 export function warnCapped(section, max, label = 'Remote') {
   if (!section.capped) return;
-  err(`${c.yellow('!')} ${label}: scan stopped at ${max} entries; later scopes were not read (raise --max)`);
+  err(`${c.yellow('!')} ${label}: scan stopped at ${max} entries; the rest was not read (raise --max)`);
 }
 
 // Whether the drain read every scope in full — false on a read error, a short
