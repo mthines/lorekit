@@ -1,3 +1,28 @@
+/**
+ * How many per-scope session-start reads may be in flight at once. Small on
+ * purpose: each remote read is a bulk GET /memories, and a burst of parallel
+ * CLI sessions multiplies it.
+ */
+export const SCOPE_READ_CONCURRENCY = 3;
+
+/**
+ * `Promise.all(items.map(fn))` with at most `limit` calls in flight. Results
+ * keep the input order; `fn` must not reject (callers catch per item).
+ */
+export async function mapWithConcurrency(items, limit, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i], i);
+    }
+  };
+  const n = Math.max(1, Math.min(limit, items.length));
+  await Promise.all(Array.from({ length: n }, worker));
+  return results;
+}
+
 // Shared hook logic: fetch and format lessons; build the nudge text.
 // Framework-agnostic — adapters shape these strings into each tool's contract.
 // Storage is reached through the resolved store (local | remote), never a
@@ -248,12 +273,15 @@ export async function fetchLessons(
   // Per scope: did the read come back full? Then the count below is a floor,
   // not a total, and the map must say so rather than quietly under-report.
   const truncatedScopes = new Set();
-  // The scopes are read concurrently (pinned scopes can add up to ten reads, and
-  // on the remote store each is a round-trip), then consumed in `readOrder`
-  // order so precedence is unchanged. A rejected read counts as a failed scope.
-  const reads = await Promise.all(
-    scope.readOrder.map((s) =>
-      Promise.resolve().then(() => store.list({ scope: s, limit: readLimit })).catch(() => null)),
+  // The scopes are read with BOUNDED concurrency (`SCOPE_READ_CONCURRENCY`):
+  // pinned scopes can add up to ten reads, and on the remote store each is a
+  // bulk GET /memories — firing them all at once multiplies a session-start
+  // burst across the hot rows. Results are consumed in `readOrder` order so
+  // precedence is unchanged. A rejected read counts as a failed scope.
+  const reads = await mapWithConcurrency(
+    scope.readOrder,
+    SCOPE_READ_CONCURRENCY,
+    (s) => Promise.resolve().then(() => store.list({ scope: s, limit: readLimit })).catch(() => null),
   );
   for (const [i, s] of scope.readOrder.entries()) {
     const res = reads[i];

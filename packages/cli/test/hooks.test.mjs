@@ -18,6 +18,8 @@ import {
   formatPromptLessons,
   lessonId,
   SCOPE_READ_LIMIT,
+  SCOPE_READ_CONCURRENCY,
+  mapWithConcurrency,
   scopeReadLimit,
   MAX_STORE_LIST_LIMIT,
   PROMPT_FETCH_TIMEOUT_MS,
@@ -1541,7 +1543,7 @@ test('sessionStart budget — an empty store is unchanged (null, or the instruct
 
 test('fetchLessons scope map — counts come from the winners, per scope, in readOrder', async () => {
   const { deriveScope } = await import('../src/shared/scope.mjs');
-  const scope = deriveScope(process.cwd());
+  const scope = REAL_SCOPE;
   const [first, ...rest] = scope.readOrder;
   const last = rest[rest.length - 1] ?? first;
   const byScope = {
@@ -2068,4 +2070,57 @@ test('pinning a scope the workspace already reads does not hoist it above the ra
   const pinned = await fetchLessons(fakeStore(byScope), process.cwd(), { ...opts, pinnedScopes: ['global', 'repo::a/b'] });
   assert.deepEqual(pinned.lessons.map((l) => l.key), plain.lessons.map((l) => l.key));
   assert.equal(pinned.lessons[0].key, 'repo-1');
+});
+
+// ── per-scope session-start reads are concurrency-bounded ─────────────────────
+
+function trackingStore(byScope, { failScopes = [], delayMs = 5 } = {}) {
+  const st = { inFlight: 0, max: 0, order: [] };
+  return Object.assign(st, {
+    async list({ scope }) {
+      st.order.push(scope);
+      st.inFlight++;
+      st.max = Math.max(st.max, st.inFlight);
+      await new Promise((r) => setTimeout(r, delayMs));
+      st.inFlight--;
+      if (failScopes.includes(scope)) throw new Error('boom');
+      return { ok: true, entries: byScope[scope] || [] };
+    },
+  });
+}
+
+test('fetchLessons bounds in-flight per-scope list calls to SCOPE_READ_CONCURRENCY', async () => {
+  const pinned = Array.from({ length: 10 }, (_, i) => `project::pinned/p${i}`);
+  const store = trackingStore({});
+  await fetchLessons(store, process.cwd(), { pinnedScopes: pinned });
+  assert.ok(store.order.length >= 10, `expected many scope reads, got ${store.order.length}`);
+  assert.ok(store.max <= SCOPE_READ_CONCURRENCY, `max in-flight ${store.max} > ${SCOPE_READ_CONCURRENCY}`);
+  assert.ok(store.max > 1, 'reads should still overlap');
+});
+
+test('fetchLessons keeps precedence with bounded reads; a rejected scope contributes nothing', async () => {
+  const scope = REAL_SCOPE;
+  const [first, second, ...rest] = scope.readOrder;
+  const byScope = {
+    [first]: [{ scope: first, key: 'k', value: 'narrow' }],
+    [second]: [{ scope: second, key: 'k', value: 'broad' }, { scope: second, key: 'only2', value: 'x' }],
+  };
+  for (const s of rest) byScope[s] = [{ scope: s, key: `r-${s}`, value: 'y' }];
+  const store = trackingStore(byScope, { failScopes: rest.slice(0, 1) });
+  const { lessons } = await fetchLessons(store, process.cwd());
+  const k = lessons.filter((l) => l.key === 'k');
+  assert.equal(k.length, 1);
+  assert.equal(k[0].value, 'narrow');
+  if (rest[0]) assert.ok(!lessons.some((l) => l.key === `r-${rest[0]}`));
+});
+
+test('mapWithConcurrency preserves input order and respects the limit', async () => {
+  let inFlight = 0; let max = 0;
+  const out = await mapWithConcurrency([5, 1, 4, 2, 3, 0], 2, async (n) => {
+    inFlight++; max = Math.max(max, inFlight);
+    await new Promise((r) => setTimeout(r, n));
+    inFlight--; return n * 10;
+  });
+  assert.deepEqual(out, [50, 10, 40, 20, 30, 0]);
+  assert.ok(max <= 2);
 });
