@@ -170,6 +170,23 @@ jobs:
         working-directory: packages/cli
         run: npm publish --access public --provenance
 
+      # `npm publish` can report success while the registry never serves the
+      # version; fail here so notify-failure fires instead of users silently
+      # getting the previous release.
+      - name: Confirm npm serves the published version
+        working-directory: packages/cli
+        run: |
+          version=$(node -p "require('./package.json').version")
+          for _ in $(seq 1 20); do
+            if [ "$(npm view "@lorekit/cli@$version" version 2>/dev/null)" = "$version" ]; then
+              echo "npm serves @lorekit/cli@$version"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::npm does not serve @lorekit/cli@$version 10 minutes after publish"
+          exit 1
+
       - name: Report publish
         run: |
           echo "### 📦 Published ${{ needs.release-please.outputs.cli_tag }} to npm" >> "$GITHUB_STEP_SUMMARY"
