@@ -124,7 +124,7 @@ export async function list(args) {
       };
 
   if (args.json) {
-    log(JSON.stringify(buildJson({ root, scopes, offlineSection, remoteSection }), null, 2));
+    log(JSON.stringify(buildJson({ root, scopes, offlineSection, remoteSection, drained: surveyAll }), null, 2));
   } else {
     heading('LoreKit memories');
     log(`  project: ${c.dim(root)}`);
@@ -159,19 +159,19 @@ export async function list(args) {
 
 // The `--json` payload: normalized groups per section so a script gets the same
 // shape regardless of which store an entry came from.
-function buildJson({ root, scopes, offlineSection, remoteSection }) {
-  return { root, scopes, offline: sectionJson(offlineSection), remote: sectionJson(remoteSection) };
+function buildJson({ root, scopes, offlineSection, remoteSection, drained }) {
+  return { root, scopes, offline: sectionJson(offlineSection, drained), remote: sectionJson(remoteSection, drained) };
 }
 
-function sectionJson(section) {
+function sectionJson(section, drained) {
   if (!section.available) {
     return { available: false, reason: section.reason, total: 0, groups: [] };
   }
   return {
     available: true,
     total: section.total,
-    // `total` counts the entries returned; `complete: false` says it is not the whole scope.
-    complete: groupsComplete(section.groups),
+    // A single page cannot tell whether it is the whole scope, so `complete` is only set on a `--all` drain.
+    ...(drained ? { complete: groupsComplete(section.groups) } : {}),
     groups: (section.groups || []).map((g) => ({
       scope: g.scope,
       error: g.error || null,
