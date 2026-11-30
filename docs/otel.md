@@ -1471,8 +1471,8 @@ three emitters through one knob:
   the seam that lets a smoke request against a production isolate still report
   `test`.
 
-The edge honours **only** the synthetic value `test` from the header (an
-allowlist in `resolveEnvironmentOverride`): a caller can mark its own traffic as
+The edge honours **only** the synthetic values `test` and `test-baseline` (the
+CLI release probe's control arm) from the header (an allowlist in `resolveEnvironmentOverride`): a caller can mark its own traffic as
 synthetic but can never relabel itself `production`/`preview`, and no auth,
 tenancy, limit, or behaviour depends on the tag — it is observability only.
 `release.yml`'s `doctor --telemetry` ingest probe is tagged `test` the same way.

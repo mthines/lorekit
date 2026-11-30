@@ -751,7 +751,7 @@ only the CI log. Each smoke job (`deploy.yml` smoke-preview/smoke-production,
   with `deployment.environment.name=test`, so synthetic smoke traffic filters
   apart from real usage — including the production smoke, which runs against the
   production deployment. The mechanism (a forwarded `X-LoreKit-Deployment-Environment`
-  header the edge honours only for the value `test`) is documented in
+  header the edge honours only for the synthetic values `test` and `test-baseline`) is documented in
   [docs/otel.md](./otel.md) → "Smoke / test runs are tagged".
 - `LOREKIT_CORRELATION_ID` — a per-run key on every REST call's
   `usage_events.correlation_id`, so one run's calls are greppable.
