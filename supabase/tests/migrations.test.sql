@@ -12690,6 +12690,53 @@ begin
 end;
 $$;
 
+-- ── 128. read RPCs resolve member orgs to an array (00128) ──
+-- `org_id in (select lorekit_member_org_ids(...))` inside an OR cannot use an
+-- index, so every read RPC scanned all of `memories`. 00128 resolves the ids to
+-- an array (`org_id = any(array(select ...))`). Visibility must not change: an
+-- org member sees personal rows and member-org rows, never another user's rows.
+-- (The index path itself is proved by supabase/tests/org-visibility-index-path.mjs;
+-- plan choice depends on statistics, which one transaction cannot set up.)
+do $$
+declare
+  v_member uuid := '00000000-0000-0000-0000-0000000000a1';  -- seeded in auth.users above
+  v_other  uuid := '00000000-0000-0000-0000-0000000000a2';
+  v_org    uuid := '00000000-0000-0000-0000-000000000128';
+  v_fns    text[] := array['lorekit_memory_scopes', 'lorekit_memory_tags', 'lorekit_memory_activity',
+                           'lorekit_memory_facets', 'lorekit_memory_list', 'lorekit_memory_pivot',
+                           'lorekit_memory_read_ranking', 'lorekit_memory_relevant_candidates',
+                           'lorekit_memory_utility_census', 'lorekit_memory_utility_rows',
+                           'lorekit_memory_delivery_cost'];
+  v_count  integer;
+begin
+  -- AC-1: none of the eleven still uses the unindexable form, each uses the array form.
+  assert not exists (
+    select 1 from pg_proc p where p.proname = any(v_fns)
+       and p.prosrc ~* 'org_id\s+in\s*\(\s*select\s+lorekit_member_org_ids'),
+    '128 AC-1: a read RPC still admits member orgs with org_id in (select lorekit_member_org_ids(...))';
+  select count(*) into v_count from pg_proc p where p.proname = any(v_fns)
+     and p.prosrc ~ 'org_id = any\(array\(select lorekit_member_org_ids';
+  assert v_count = array_length(v_fns, 1),
+    format('128 AC-1: expected %s read RPCs on the array form, found %s', array_length(v_fns, 1), v_count);
+
+  -- AC-2: visibility is unchanged.
+  insert into orgs (id, slug, name, created_by) values (v_org, 'mig-128-org', 'Mig 128 Org', v_member);
+  insert into org_members (org_id, user_id, role) values (v_org, v_member, 'owner');
+  insert into memories (user_id, org_id, scope, key, value) values
+    (v_member, null,  'mig-128-scope', 'personal', 'v'),
+    (v_other,  null,  'mig-128-scope', 'not-mine',  'v'),
+    (v_member, v_org, 'mig-128-scope', 'org-row',   'v');
+  perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
+
+  select count into v_count from lorekit_memory_scopes(v_member, null, 'all', null) where scope = 'mig-128-scope';
+  assert v_count = 2,
+    format('128 AC-2: a member must see their personal row and the org row (2), got %s', v_count);
+  select count into v_count from lorekit_memory_scopes(v_other, null, 'all', null) where scope = 'mig-128-scope';
+  assert v_count = 1,
+    format('128 AC-2: a non-member must see only their own row (1), got %s', v_count);
+end;
+$$;
+
 rollback;
 
 \echo 'migrations.test.sql: all assertions passed'
