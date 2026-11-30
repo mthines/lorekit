@@ -26,9 +26,9 @@ const DEADLINE_MS = 200;
 /** A fake PostgREST: `/hang/*` never answers, anything else answers 200 `[{"id":"1"}]` at once. */
 function fakeServer() {
   // A hung request settles only when the server closes (shutdown waits for in-flight requests).
-  let release: () => void = () => {};
+  let release: () => void = () => { /* replaced below */ };
   const closed = new Promise<void>((r) => { release = r; });
-  const server = Deno.serve({ port: 0, onListen: () => {} }, async (req) => {
+  const server = Deno.serve({ port: 0, onListen: () => { /* silent */ } }, async (req) => {
     if (new URL(req.url).pathname.includes('/hang')) { await closed; return new Response(null, { status: 503 }); }
     return new Response(JSON.stringify([{ id: '1' }]), { headers: { 'Content-Type': 'application/json' } });
   });

@@ -8,9 +8,9 @@
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 
 // A PostgREST that accepts requests and never answers (the 2026-11-30 stall).
-let release: () => void = () => {};
+let release: () => void = () => { /* replaced below */ };
 const closed = new Promise<void>((r) => { release = r; });
-const server = Deno.serve({ port: 0, onListen: () => {} }, async () => { await closed; return new Response(null, { status: 503 }); });
+const server = Deno.serve({ port: 0, onListen: () => { /* silent */ } }, async () => { await closed; return new Response(null, { status: 503 }); });
 Deno.env.set('SUPABASE_URL', `http://127.0.0.1:${server.addr.port}`);
 Deno.env.set('SUPABASE_ANON_KEY', 'anon');
 Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'service');
