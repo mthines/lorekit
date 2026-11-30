@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.79.2](https://github.com/mthines/lorekit/compare/cli-v1.79.1...cli-v1.79.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **cli:** bound concurrency of per-scope session-start reads ([#765](https://github.com/mthines/lorekit/issues/765)) ([6026b53](https://github.com/mthines/lorekit/commit/6026b53050c33793b55770d27eeba8c0190cbe44))
+
 ## [1.79.1](https://github.com/mthines/lorekit/compare/cli-v1.79.0...cli-v1.79.1) (2026-11-30)
 
 
