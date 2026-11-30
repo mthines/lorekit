@@ -97,7 +97,7 @@ export async function list(args) {
     // Full drain: accumulate all pages into a groups-shaped result.
     const accumulated = new Map();
     for (const scope of scopes) accumulated.set(scope, []);
-    const { byScope } = await gatherStream(remote, scopes, {
+    const drain = await gatherStream(remote, scopes, {
       max: surveyMax,
       since: surveySince,
       until: surveyUntil,
@@ -106,7 +106,7 @@ export async function list(args) {
         if (arr) for (const e of entries) if (keep(e)) arr.push(e);
       },
     });
-    remoteResult = streamGroups(byScope, accumulated);
+    remoteResult = streamGroups(drain, accumulated);
   } else {
     remoteResult = await gather(remote, scopes, filters);
   }
@@ -171,7 +171,7 @@ function sectionJson(section, drained) {
     available: true,
     total: section.total,
     // A single page cannot tell whether it is the whole scope, so `complete` is only set on a `--all` drain.
-    ...(drained ? { complete: groupsComplete(section.groups) } : {}),
+    ...(drained ? { complete: groupsComplete(section) } : {}),
     groups: (section.groups || []).map((g) => ({
       scope: g.scope,
       error: g.error || null,

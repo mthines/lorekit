@@ -113,7 +113,7 @@ value flag, or a mode without its value flag, is a usage error rather than an un
 [default is single-page `gather()`; `lint`/`dedupe` always drain]; a failed page is retried once,
 then its error lands on the scope group, and a drain that returns fewer rows than `listScopes()`
 counts [no cap, no date or key-prefix window] is reported: `incomplete: { expected, got }` per
-scope plus `complete: false` on the section in `--json` [a single-page `list --json` omits `complete`] (`dedupe`: an `incomplete` list), and a
+scope plus `complete: false` on the section in `--json` [`complete` is also false when `--max` stopped the drain; a single-page `list --json` omits it] (`dedupe`: an `incomplete` list), and a
 `scan incomplete, got X of Y` line on stderr in text mode; `--max <n>` hard-caps entries surveyed [default 5000];
 `--since`/`--until <iso-date>` forward `created_since`/`created_until` to the REST request;
 independently builds BOTH stores via `src/shared/stores.mjs` + renders via the reusable

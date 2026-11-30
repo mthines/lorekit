@@ -140,6 +140,13 @@ describe('drain commands surface a failed page', () => {
     assert.equal('complete' in remote, false);
   });
 
+  test('list --all --json is not complete when --max stopped the drain', async () => {
+    const { out } = await runAgainstFlakyRemote(list, { all: true, json: true, max: 50 });
+    const remote = JSON.parse(out).remote;
+    assert.equal(remote.groups.find((g) => g.scope === SCOPE).incomplete, null);
+    assert.equal(remote.complete, false);
+  });
+
   test('list --all text output prints the error and warns on stderr with got X of Y', async () => {
     const { out, errOut } = await runAgainstFlakyRemote(list, { all: true });
     assert.match(out, /Internal server error/);

@@ -60,7 +60,7 @@ export async function lint(args) {
     // Stream all pages, accumulating entries per scope for linting.
     const accumulated = new Map();
     for (const scope of scopes) accumulated.set(scope, []);
-    const { byScope } = await gatherStream(remote, scopes, {
+    const drain = await gatherStream(remote, scopes, {
       max: surveyMax,
       since: surveySince,
       until: surveyUntil,
@@ -69,7 +69,8 @@ export async function lint(args) {
         if (arr) for (const e of entries) arr.push(e);
       },
     });
-    remoteResult = lintGroups(streamGroups(byScope, accumulated));
+    const streamed = streamGroups(drain, accumulated);
+    remoteResult = { ...lintGroups(streamed), capped: streamed.capped };
   }
 
   const offlineSection = localDenied
@@ -174,7 +175,7 @@ function sectionJson(section) {
     available: true,
     total: section.total,
     // `complete: false` means `total` covers only the entries that were read.
-    complete: groupsComplete(section.groups),
+    complete: groupsComplete(section),
     scopes: (section.groups || []).map((g) => ({
       scope: g.scope,
       error: g.error || null,

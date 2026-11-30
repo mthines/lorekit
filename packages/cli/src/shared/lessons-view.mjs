@@ -862,7 +862,7 @@ export async function gatherStream(store, scopes, {
 
 // A `gatherStream` drain as `gather()`-shaped groups: each scope keeps the
 // entries its caller accumulated plus the drain's `error` and `incomplete`.
-export function streamGroups(byScope, accumulated) {
+export function streamGroups({ byScope, capped }, accumulated) {
   const groups = [];
   let total = 0;
   for (const s of byScope) {
@@ -870,7 +870,7 @@ export function streamGroups(byScope, accumulated) {
     total += entries.length;
     groups.push({ scope: s.scope, entries, error: s.error, incomplete: s.incomplete });
   }
-  return { groups, total };
+  return { groups, total, capped };
 }
 
 // One stderr line per scope whose drain came back short of the store's count.
@@ -882,9 +882,10 @@ export function warnIncomplete(groups = [], label = 'Remote') {
   }
 }
 
-// Whether every group was read in full — false on a read error or a short drain.
-export function groupsComplete(groups = []) {
-  return groups.every((g) => !g.error && !g.incomplete);
+// Whether the drain read every scope in full — false on a read error, a short
+// drain, or a `max` cap that left scopes unread.
+export function groupsComplete({ groups = [], capped = false } = {}) {
+  return !capped && groups.every((g) => !g.error && !g.incomplete);
 }
 
 // Token-blocking near-duplicate clustering — a performance-bounded alternative
