@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.80.0](https://github.com/mthines/lorekit/compare/cli-v1.79.3...cli-v1.80.0) (2026-12-12)
+
+
+### Features
+
+* **memory:** path-scoped memory.search and signature groups in memory.list ([#777](https://github.com/mthines/lorekit/issues/777)) ([914849a](https://github.com/mthines/lorekit/commit/914849a86b5eca1bfde6ec01522392d1c6f278fb))
+
 ## [1.79.3](https://github.com/mthines/lorekit/compare/cli-v1.79.2...cli-v1.79.3) (2026-11-30)
 
 
