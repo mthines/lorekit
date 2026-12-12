@@ -382,6 +382,32 @@ describe.skipIf(SKIP)('LoreKit memories API — smoke tests (integration)', { ti
     expect((data as JsonObj).error).toBeTruthy();
   });
 
+  // 7g. path-scoped search ────────────────────────────────────────────────────
+  //
+  // Runs the key regex through PostgREST and Postgres for real — the unit tests
+  // emulate it. The run's own prefix is the glob's top directory, so no other
+  // lesson in the project can cover these paths.
+  it('POST /memories/search — paths keeps only covered lessons, most specific first', async () => {
+    const billing = NS.name(`paths-sig@${NS.prefix}/billing/**`);
+    const deep = NS.name(`paths-deep@${NS.prefix}/billing/src/**`);
+    const tax = NS.name(`paths-sig@${NS.prefix}/tax/**`);
+    for (const key of [billing, deep, tax, NS.name('paths-unscoped')]) await create(key);
+
+    const { status, data } = await api('POST', '/search', {
+      scopes: [SCOPE], paths: [`${NS.prefix}/billing/src/a.ts`], limit: 5,
+    });
+    expect(status, `expected 200; got ${status}: ${JSON.stringify(data)}`).toBe(200);
+    const d = data as JsonObj;
+    expect((d.entries as JsonObj[]).map((e) => e.key), JSON.stringify(d)).toEqual([deep, billing]);
+    expect(d.hasMore).toBe(false);
+    expect(d.nextCursor).toBeNull();
+  });
+
+  it('POST /memories/search — paths with a cursor is a 400', async () => {
+    const { status, data } = await api('POST', '/search', { paths: ['a/b.ts'], cursor: 'abc' });
+    expect(status, `expected 400; got ${status}: ${JSON.stringify(data)}`).toBe(400);
+  });
+
   // 8. delete (archive) ───────────────────────────────────────────────────────
   it('DELETE /memories/:id — archives entry A (204)', async () => {
     expect(createdIdA).toBeTruthy();
