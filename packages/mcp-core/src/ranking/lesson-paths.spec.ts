@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   DEFAULT_PER_GLOB_LIMIT,
+  MAX_PATTERN_LENGTH,
   candidateKeyRegex,
   postgrestMatchFilter,
   globCovers,
@@ -200,12 +201,40 @@ describe('candidateKeyRegex', () => {
     expect(re.test('r::s@packages/bXl/**')).toBe(false);
   });
 
-  it('widens to every path-scoped key when the exact pattern would be too long for a URL', () => {
+  it('compresses a long pattern instead of admitting every path-scoped key', () => {
     const many = Array.from({ length: 400 }, (_, i) => `packages/package-number-${i}/src/index.ts`);
-    const re = candidateKeyRegex(many);
-    expect(re.length).toBeLessThan(100);
-    expect(new RegExp(re).test('r::s@anything/**')).toBe(true);
-    expect(new RegExp(re).test('r::unscoped')).toBe(false);
+    const re = new RegExp(candidateKeyRegex(many));
+    expect(candidateKeyRegex(many).length).toBeLessThanOrEqual(MAX_PATTERN_LENGTH);
+    expect(re.test('r::s@packages/package-number-7/src/**')).toBe(true);
+    expect(re.test('r::s@packages/**')).toBe(true);
+    expect(re.test('r::s@anything/**')).toBe(false);
+    expect(re.test('r::unscoped')).toBe(false);
+  });
+
+  it('stays a superset of what rankByPaths keeps at every compression depth', () => {
+    const changed = ['packages/billing/src/a.ts', 'packages/tax/x.ts', 'apps/web/deep/er/file.tsx', 'README.md'];
+    const lessons = [
+      'r::a@packages/billing/src/**', 'r::b@packages/billing/**', 'r::c@packages/**', 'r::d@packages/tax/x.ts',
+      'r::e@apps/web/deep/**', 'r::f@apps/web/deep/er/file.tsx', 'r::g@apps/**', 'r::h@README.md', 'r::i@**',
+      'r::j@packages/other/**', 'r::k@apps/mobile/**', 'r::l@packages/billing/srcx/**',
+    ];
+    const kept = new Set(rankByPaths(lessons.map((k) => row(k)), changed, { perGlobLimit: 99 }).map((r) => r.key));
+    expect(kept.size).toBeGreaterThan(0);
+    // Every maxLength from "fits exactly" down to "only the coarsest form fits".
+    for (const maxLength of [2000, 140, 110, 90, 70, 50, 10]) {
+      const regex = candidateKeyRegex(changed, maxLength);
+      const re = new RegExp(regex);
+      expect(regex.length <= maxLength || regex === '@[^@]+$').toBe(true);
+      for (const key of lessons) if (kept.has(key)) expect(re.test(key), `${key} at ${maxLength}`).toBe(true);
+    }
+  });
+
+  it('narrows at a shallower depth when a long pattern is compressed, and only widens when nothing fits', () => {
+    const changed = ['packages/billing/src/a.ts', 'packages/tax/x.ts'];
+    const mid = candidateKeyRegex(changed, 100);
+    expect(mid).not.toBe('@[^@]+$');
+    expect(new RegExp(mid).test('r::s@apps/web/**')).toBe(false);
+    expect(candidateKeyRegex(changed, 5)).toBe('@[^@]+$');
   });
 });
 

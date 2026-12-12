@@ -145,8 +145,8 @@ export function rankByPaths<T extends PathRankable>(
   return out;
 }
 
-/** Above this many characters the exact key pattern is dropped for the coarse one: it rides in a URL. */
-const MAX_PATTERN_LENGTH = 2000;
+/** The most characters a key pattern may have: it rides in a URL, so it is bounded. */
+export const MAX_PATTERN_LENGTH = 2000;
 
 function escapeRegex(text: string): string {
   return text.replace(/[.^$*+?()[\]{}|\\]/g, '\\$&');
@@ -159,19 +159,46 @@ function escapeRegex(text: string): string {
  * ranking still runs in TypeScript over what it returns.
  *
  * Exact form: the key ends in `@` plus a glob naming one of the changed paths or
- * one of their ancestor directories, or the root glob (`**`, `*`). Past
- * `MAX_PATTERN_LENGTH` (a very large change) it widens to every path-scoped key.
+ * one of their ancestor directories, or the root glob (`**`, `*`).
+ *
+ * A very large change would make that longer than `maxLength`, so it is
+ * compressed in steps rather than dropped to "every path-scoped key", which a
+ * store with more than 1000 such lessons would then cut by recency before
+ * ranking. Compressed to depth K, it names the ancestors shallower than K
+ * exactly, and for anything at depth K or below only requires the glob to start
+ * with one of the changed paths' first K segments. K shrinks until the pattern
+ * fits; only when even K = 1 is too long does it widen to every path-scoped key.
+ *
  * Written in the subset JavaScript and Postgres regexes share, so a test can run it.
  */
-export function candidateKeyRegex(paths: readonly string[]): string {
-  const dirs = new Set<string>();
-  for (const raw of paths) {
-    const segments = normalizePath(raw).split('/').filter((s) => s !== '');
-    for (let i = 1; i <= segments.length; i++) dirs.add(segments.slice(0, i).join('/'));
+export function candidateKeyRegex(paths: readonly string[], maxLength: number = MAX_PATTERN_LENGTH): string {
+  const all = paths.map((p) => normalizePath(p).split('/').filter((s) => s !== '')).filter((segs) => segs.length > 0);
+  if (all.length === 0) return '@[^@]+$';
+  const join = (segs: string[], n: number) => segs.slice(0, n).map(escapeRegex).join('/');
+  const alt = (set: Set<string>) => [...set].sort().join('|');
+
+  const build = (depth: number): string => {
+    const exact = new Set<string>();
+    const starts = new Set<string>();
+    for (const segs of all) {
+      for (let i = 1; i < Math.min(segs.length + 1, depth); i++) exact.add(join(segs, i));
+      if (segs.length >= depth) starts.add(join(segs, depth));
+    }
+    const parts = [
+      ...(exact.size > 0 ? [`(?:${alt(exact)})(/\\*{1,2})?`] : []),
+      ...(starts.size > 0 ? [`(?:${alt(starts)})(/[^@]*)?`] : []),
+      '\\*{1,2}',
+    ];
+    return `@(\\.?/)*(?:${parts.join('|')})/*$`;
+  };
+
+  const deepest = Math.max(...all.map((segs) => segs.length));
+  // `deepest + 1` is the exact form: every prefix is named, nothing is merely "starts with".
+  for (let depth = deepest + 1; depth >= 1; depth--) {
+    const regex = build(depth);
+    if (regex.length <= maxLength) return regex;
   }
-  const alternatives = [...dirs].sort().map(escapeRegex).join('|');
-  const exact = `@(\\.?/)*(?:(?:${alternatives})(/\\*{1,2})?|\\*{1,2})/*$`;
-  return alternatives === '' || exact.length > MAX_PATTERN_LENGTH ? '@[^@]+$' : exact;
+  return '@[^@]+$';
 }
 
 /** A PostgREST `or` filter string matching `column` against `regex`, quoted so no value can add a predicate. */
