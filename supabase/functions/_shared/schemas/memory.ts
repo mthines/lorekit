@@ -966,9 +966,24 @@ export type UpdateMemoryBody = z.infer<typeof UpdateMemoryBodySchema>;
 export const SearchMemoriesBodySchema = z.object({
   q: z.string().optional(), scopes: z.array(RawScopeSchema).optional(),
   tags: z.array(z.string()).optional(), filter: FilterGroupSchema.optional(),
+  // The changed repo paths: keep only lessons whose `@<glob>` key suffix covers
+  // one, ranked most specific first, BEFORE `limit` (`lesson-paths.ts`).
+  paths: z.array(z.string().min(1).max(512)).min(1).max(1000).optional(),
+  per_glob_limit: z.coerce.number().int().min(1).max(100).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional().default(50),
   cursor: z.string().optional(),
-}).refine((d) => d.q !== undefined || d.scopes !== undefined || d.filter !== undefined, { message: 'At least one of q, scopes, or filter is required' });
+}).superRefine((d, ctx) => {
+  // ONE effects layer, so `openapi/spec.ts` can still `.innerType().extend()` it.
+  if (d.q === undefined && d.scopes === undefined && d.filter === undefined && d.paths === undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'At least one of q, scopes, filter, or paths is required' });
+  }
+  if (d.paths !== undefined && d.cursor !== undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'cursor cannot be combined with paths: a path-scoped read is one bounded page' });
+  }
+  if (d.per_glob_limit !== undefined && d.paths === undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'per_glob_limit needs paths' });
+  }
+});
 export type SearchMemoriesBody = z.infer<typeof SearchMemoriesBodySchema>;
 
 /**

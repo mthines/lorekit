@@ -184,7 +184,7 @@ describe('generateSpec', () => {
     const body = spec.components.schemas.SearchMemoriesBody as {
       properties: Record<string, { type?: string; description?: string }>;
     };
-    expect(Object.keys(body.properties).sort()).toEqual(['cursor', 'filter', 'limit', 'q', 'scopes', 'tags']);
+    expect(Object.keys(body.properties).sort()).toEqual(['cursor', 'filter', 'limit', 'paths', 'per_glob_limit', 'q', 'scopes', 'tags']);
     expect(body.properties.filter.type).toBe('object');
     expect(body.properties.filter.description).toContain('Recursive filter tree');
   });

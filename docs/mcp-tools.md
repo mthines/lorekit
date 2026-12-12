@@ -395,9 +395,17 @@ a list returns every match rather than one winner.
 | `kind` | | Filter to one bucket family — `lesson`, `bus`, or `signal`. Rows written before migration 00056 have a `NULL` kind and are excluded when this is set |
 | `host` | | Filter to the owning skill/agent, e.g. `reviewer`, `aw`, `ci-auto-fix` |
 | `view` | `full` | `full` returns each entry's complete `value`. `summary` omits `value` and returns `value_bytes` + a 200-character `preview` instead |
+| `group_by` | | `sig` returns signature groups instead of entries — see below |
 
 **Returns:** `{ "entries": [{ "scope", "key", "value", "tags", "updated_at", "version" }], "hasMore": boolean, "nextCursor": string | null }` — each entry also carries `superseded_by` when non-empty; with `view: "summary"` each entry is `{ "scope", "key", "tags", "updated_at", "version", "value_bytes", "preview" }` instead, and `value` is omitted entirely. `scope` is present on every entry, scoped call or not, so one response shape covers both.
 
+- `group_by: "sig"`: returns `{ "groups": [{ "scope", "sig", "records", "seen_count", "prs", "globs" }], "truncated": boolean }`
+  instead of entries. Lessons whose key differs only in its `@<glob>` suffix fold into one group per scope
+  and signature: `records` is how many globs carry it, `seen_count` the sum of their sightings, `prs` the
+  distinct origin PRs, `globs` the sorted globs. Busiest first. It shows that one class of lesson keeps
+  recurring across sibling packages, for example `consumer-impact:contract-break` under
+  `packages/*/src/**`. Reads at most the 1000 most recently updated matching lessons (`truncated` says
+  so); `limit`, `cursor`, `order` and `view` are ignored, and no per-lesson read is counted.
 - `recency` (default): pass `nextCursor` back as `cursor` to read the next page.
 - `rank`: a single bounded top-N page — `hasMore` is always `false` and `nextCursor` always `null`.
   Raise `limit` (cap 100) rather than paginating.
@@ -508,12 +516,35 @@ Full-text search across all lessons. Supports owner-level scope wildcards.
 
 | Argument | Default | Description |
 |----------|---------|-------------|
-| `q` | required | Full-text query (Postgres `websearch` mode) |
+| `q` | required unless `paths` is given | Full-text query (Postgres `websearch` mode) |
+| `paths` | | The changed repo paths (1 to 1000), e.g. the files of a PR. Keeps only lessons whose key ends in `@<glob>` where the glob covers one of the paths, **before** `limit` is applied. See below |
+| `per_glob_limit` | `2` | With `paths`: the most lessons one glob may contribute (1 to 100) |
 | `scopes` | all scopes | Scope filters. Supports `repo::owner/*` wildcard |
 | `tags` | `[]` | AND-filter on tags |
 | `limit` | `20` | Max results (cap: 100) |
 
 **Returns:** `{ "entries": [{ "key", "value", "scope", "tags", "version", "rank" }] }` (each entry also carries `superseded_by` when non-empty)
+
+### Path-scoped search (`paths`)
+
+A lesson about part of a codebase carries that part in its key: `<prefix>::<signature>@<glob>`, for
+example `reviewer::consumer-impact:contract-break@packages/billing/**`. The glob is whatever follows
+the **last** `@`. `lib/**` and `lib/*` name the directory `lib`; a glob covers a path when it is that
+directory or sits under it, on whole segments (`lib/**` covers `lib/a/b.ts`, not `library/a.ts`).
+`**` covers everything. No other wildcard is interpreted. A key with no `@<glob>` never matches
+`paths`.
+
+- **Filtered before the limit.** The database narrows to keys a changed path could match first, so a
+  lesson that text relevance would rank sixth on a large PR is still returned. Without this, a client
+  that filtered the top 5 by glob afterwards lost it.
+- **Most specific first.** Order: the glob covering the most changed paths, then the deepest glob,
+  then `seen_count`, then `updated_at`, then key. `per_glob_limit` caps how many lessons one glob
+  contributes, so one busy package cannot take every slot of a cross-package change.
+- **One bounded page.** `hasMore` is always `false` and `nextCursor` always `null`; `cursor` together
+  with `paths` is refused. Ranking reads at most the 1000 most recently updated lessons whose key
+  could match.
+- `paths` can replace `q`; with both, `q` narrows by text as well. The offline store (`lorekit mcp`)
+  and `POST /memories/search` answer the same way.
 
 ---
 

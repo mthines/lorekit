@@ -240,6 +240,7 @@ export function generateSpec(baseUrl = 'https://pqokxlhvnosogizsjztg.supabase.co
   });
   registry.registerPath({
     method: 'post', path: '/memories/search', summary: 'Search memories with OR+AND filtering', tags: ['Memories'],
+    description: 'With `paths` (the changed repo paths), only memories whose key ends in `@<glob>` and whose glob covers one of the paths are returned, filtered BEFORE `limit` and ordered most specific first (paths covered, glob depth, `seen_count`, `updated_at`); `per_glob_limit` (default 2) caps how many one glob contributes. A path-scoped search is a single bounded page: `cursor` with `paths` is a `400`, and `hasMore` is always `false`.',
     security, request: { body: { content: { 'application/json': { schema: SearchMemoriesBodyDocSchema } } } },
     responses: { 200: memoryPageResponse('Search results'), 400: errorResponse, 401: errorResponse },
   });

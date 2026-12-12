@@ -317,6 +317,7 @@ List lessons, for one scope or across every scope you can see.
 | `kind` |  | string | Filter to one bucket family: `lesson` (procedural, read every run), `bus` (transient outcome event), or `signal` (durable per-repo filter). Rows written before the taxonomy existed have no kind and are excluded when this is set. |
 | `host` |  | string | Filter to the owning skill or agent, e.g. `reviewer`, `aw`, `ci-auto-fix`. Combine with `kind` to read exactly one bucket ("lessons for host reviewer"). |
 | `view` |  | string | full (default) returns each entry's complete `value`. summary omits `value` and returns `value_bytes` + a 200-character `preview` instead — the cheap discovery read for deciding WHICH lessons to then fetch with `memory.read`. _(default `full`)_ |
+| `group_by` |  | string | sig returns `{ "groups": [{ "scope", "sig", "records", "seen_count", "prs", "globs" }], "truncated": boolean }` instead of entries: lessons whose key differs only in its `@<glob>` suffix fold into one group, with `seen_count` summed and `prs` the distinct origin PRs, busiest first. Shows that one class of lesson keeps recurring across sibling packages. Reads at most the 1000 most recently updated lessons (`truncated` says so); `limit`, `cursor`, `order` and `view` are ignored. |
 
 Requires **read** permission.
 
@@ -351,7 +352,9 @@ Full-text search across lessons.
 
 | Argument | Required | Type | Description |
 |----------|----------|------|-------------|
-| `q` | ✓ | string | Full-text query. |
+| `q` |  | string | Full-text query. Required unless `paths` is given. |
+| `paths` |  | array | Changed repo paths, e.g. the files of a PR. Keeps only lessons whose key ends in `@<glob>` and that glob covers one of the paths (`lib/**` covers `lib/a/b.ts`), and applies that BEFORE `limit`, so a lesson that text relevance would rank sixth is still returned. Ordered most specific first: the glob covering the most paths, then the deepest, then `seen_count`, then `updated_at`. A lesson key with no `@<glob>` never matches. Returns one bounded page: `cursor` is refused with it. At most 1000 paths. _(array of string)_ |
+| `per_glob_limit` |  | integer | With `paths`: the most lessons one glob may contribute, so one busy package cannot take every slot of a cross-package change. _(1–100, default `2`)_ |
 | `scopes` |  | array | Scopes to search. Accepts an owner-level wildcard, e.g. `repo::mthines/*` — the only tool that does. _(array of string)_ |
 | `tags` |  | array | Filter to entries carrying ALL of these labels (AND). _(array of string)_ |
 | `limit` |  | integer | Maximum entries to return. _(1–100, default `20`)_ |
@@ -361,7 +364,7 @@ Requires **read** permission.
 
 MCP annotations: read-only, closed-world.
 
-Returns: `{ "entries": [{ "key", "value", "scope", "tags", "rank", "version" }], "hasMore": boolean, "nextCursor": string | null }` — plus `superseded_by` on an entry that a newer memory supersedes (superseded entries are still returned, only marked). Pass `nextCursor` back as `cursor` to retrieve the next page.
+Returns: `{ "entries": [{ "key", "value", "scope", "tags", "rank", "version" }], "hasMore": boolean, "nextCursor": string | null }` — plus `superseded_by` on an entry that a newer memory supersedes (superseded entries are still returned, only marked). Pass `nextCursor` back as `cursor` to retrieve the next page. With `paths` the result is a single bounded page: `hasMore` is always false and `nextCursor` always null.
 
 ---
 

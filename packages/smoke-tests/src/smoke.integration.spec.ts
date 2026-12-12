@@ -212,6 +212,44 @@ describe.skipIf(SKIP)('LoreKit MCP smoke tests (integration)', () => {
     // "search never returns". Deploy logs now show which one it is.
   }, 30_000);
 
+  // 6a. path-scoped search and signature groups ───────────────────────────────
+  //
+  // The key regex and the grouping run against the real database. The run's own
+  // prefix is the glob's top directory, so no other lesson can cover these
+  // paths. A key carrying an `@<glob>` cannot be minted through the namespace
+  // (the orphan sweeper's pattern is `[a-z0-9-]`), so the minted base name gets
+  // the suffix here and the test hard-deletes its own keys in `finally`.
+  it('memory.search — paths keeps only covered lessons; memory.list group_by sig folds sibling globs', async () => {
+    const sig = NS.name('paths-sig');
+    const billing = `${sig}@${NS.prefix}/billing/**`;
+    const tax = `${sig}@${NS.prefix}/tax/**`;
+    const plain = NS.name('paths-unscoped');
+    try {
+      for (const key of [billing, tax, plain]) {
+        await mcpCall('memory.write', { scope: SCOPE, key, value: `lesson ${key}` });
+      }
+
+      const found = await mcpCall<{ entries: Array<{ key: string }>; hasMore: boolean }>(
+        'memory.search',
+        { scopes: [SCOPE], paths: [`${NS.prefix}/billing/src/a.ts`], limit: 5 },
+      );
+      expect(found.entries.map((e) => e.key), JSON.stringify(found)).toEqual([billing]);
+      expect(found.hasMore).toBe(false);
+
+      const grouped = await mcpCall<{ groups: Array<{ sig: string; records: number; globs: string[] }> }>(
+        'memory.list',
+        { scope: SCOPE, group_by: 'sig' },
+      );
+      const group = grouped.groups.find((g) => g.sig === sig);
+      expect(group, JSON.stringify(grouped).slice(0, 500)).toMatchObject({
+        records: 2,
+        globs: [`${NS.prefix}/billing/**`, `${NS.prefix}/tax/**`],
+      });
+    } finally {
+      for (const key of [billing, tax]) await mcpCall('memory.delete', { scope: SCOPE, key, force: true });
+    }
+  }, 30_000);
+
   // 7. delete ─────────────────────────────────────────────────────────────────
   it('memory.delete — removes an entry and reports success', async () => {
     const result = await mcpCall<{ deleted?: boolean; ok?: boolean } | boolean | null>(

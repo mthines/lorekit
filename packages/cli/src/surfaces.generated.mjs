@@ -280,6 +280,13 @@ export const MCP_TOOL_DEFS = [
           ],
           "default": "full",
           "description": "full (default) returns each entry's complete `value`. summary omits `value` and returns `value_bytes` + a 200-character `preview` instead — the cheap discovery read for deciding WHICH lessons to then fetch with `memory.read`."
+        },
+        "group_by": {
+          "type": "string",
+          "enum": [
+            "sig"
+          ],
+          "description": "sig returns `{ \"groups\": [{ \"scope\", \"sig\", \"records\", \"seen_count\", \"prs\", \"globs\" }], \"truncated\": boolean }` instead of entries: lessons whose key differs only in its `@<glob>` suffix fold into one group, with `seen_count` summed and `prs` the distinct origin PRs, busiest first. Shows that one class of lesson keeps recurring across sibling packages. Reads at most the 1000 most recently updated lessons (`truncated` says so); `limit`, `cursor`, `order` and `view` are ignored."
         }
       }
     },
@@ -331,13 +338,24 @@ export const MCP_TOOL_DEFS = [
     "description": "Full-text search across lessons",
     "inputSchema": {
       "type": "object",
-      "required": [
-        "q"
-      ],
       "properties": {
         "q": {
           "type": "string",
-          "description": "Full-text query."
+          "description": "Full-text query. Required unless `paths` is given."
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Changed repo paths, e.g. the files of a PR. Keeps only lessons whose key ends in `@<glob>` and that glob covers one of the paths (`lib/**` covers `lib/a/b.ts`), and applies that BEFORE `limit`, so a lesson that text relevance would rank sixth is still returned. Ordered most specific first: the glob covering the most paths, then the deepest, then `seen_count`, then `updated_at`. A lesson key with no `@<glob>` never matches. Returns one bounded page: `cursor` is refused with it. At most 1000 paths."
+        },
+        "per_glob_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 2,
+          "description": "With `paths`: the most lessons one glob may contribute, so one busy package cannot take every slot of a cross-package change."
         },
         "scopes": {
           "type": "array",

@@ -450,6 +450,7 @@ export const MCP_TOOLS = [
         kind: { type: 'string', enum: ['lesson', 'bus', 'signal'], description: 'Filter to one bucket family: `lesson` (procedural, read every run), `bus` (transient outcome event), or `signal` (durable per-repo filter). Rows written before the taxonomy existed have no kind and are excluded when this is set.' },
         host: { type: 'string', description: 'Filter to the owning skill or agent, e.g. `reviewer`, `aw`, `ci-auto-fix`. Combine with `kind` to read exactly one bucket ("lessons for host reviewer").' },
         view: { type: 'string', enum: ['full', 'summary'], default: 'full', description: 'full (default) returns each entry\'s complete `value`. summary omits `value` and returns `value_bytes` + a 200-character `preview` instead — the cheap discovery read for deciding WHICH lessons to then fetch with `memory.read`.' },
+        group_by: { type: 'string', enum: ['sig'], description: 'sig returns `{ "groups": [{ "scope", "sig", "records", "seen_count", "prs", "globs" }], "truncated": boolean }` instead of entries: lessons whose key differs only in its `@<glob>` suffix fold into one group, with `seen_count` summed and `prs` the distinct origin PRs, busiest first. Shows that one class of lesson keeps recurring across sibling packages. Reads at most the 1000 most recently updated lessons (`truncated` says so); `limit`, `cursor`, `order` and `view` are ignored.' },
       },
     },
     returns: '`{ "entries": [{ "scope", "key", "value", "tags", "updated_at", "version" }], "hasMore": boolean, "nextCursor": string | null }` — plus `superseded_by` on an entry that a newer memory supersedes (superseded entries are still listed, only marked) — every entry names its own `scope`, so an unscoped listing stays readable; newest-first (recency mode) or ranked by salience+recency then MMR-diversified (rank mode). Because rank mode diversifies, entries are NOT strictly score-descending — a more diverse lower-scored lesson can precede a higher-scored near-duplicate. Pass `nextCursor` back as `cursor` to paginate — recency mode only. Rank mode is a single bounded top-N page: `hasMore` is always false and `nextCursor` always null. With `view: "summary"` each entry is `{ "scope", "key", "tags", "updated_at", "value_bytes", "preview" }` — `value` is omitted entirely.',
@@ -490,9 +491,16 @@ export const MCP_TOOLS = [
     surfaces: { mcp: true, cli: 'search', cliAliases: ['grep'], rest: 'POST /search', handler: 'toolSearch' },
     inputSchema: {
       type: 'object',
-      required: ['q'],
+      // `q` is optional because `paths` can stand in for it; the handler refuses a call with neither
+      // (no top-level `anyOf` — see decisions.md).
       properties: {
-        q: { type: 'string', description: 'Full-text query.' },
+        q: { type: 'string', description: 'Full-text query. Required unless `paths` is given.' },
+        paths: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Changed repo paths, e.g. the files of a PR. Keeps only lessons whose key ends in `@<glob>` and that glob covers one of the paths (`lib/**` covers `lib/a/b.ts`), and applies that BEFORE `limit`, so a lesson that text relevance would rank sixth is still returned. Ordered most specific first: the glob covering the most paths, then the deepest, then `seen_count`, then `updated_at`. A lesson key with no `@<glob>` never matches. Returns one bounded page: `cursor` is refused with it. At most 1000 paths.',
+        },
+        per_glob_limit: { type: 'integer', minimum: 1, maximum: 100, default: 2, description: 'With `paths`: the most lessons one glob may contribute, so one busy package cannot take every slot of a cross-package change.' },
         scopes: {
           type: 'array',
           items: { type: 'string' },
@@ -503,7 +511,7 @@ export const MCP_TOOLS = [
         cursor: { type: 'string', description: 'Opaque cursor from a previous response\'s `nextCursor`. Omit to start from the first page.' },
       },
     },
-    returns: '`{ "entries": [{ "key", "value", "scope", "tags", "rank", "version" }], "hasMore": boolean, "nextCursor": string | null }` — plus `superseded_by` on an entry that a newer memory supersedes (superseded entries are still returned, only marked). Pass `nextCursor` back as `cursor` to retrieve the next page.',
+    returns: '`{ "entries": [{ "key", "value", "scope", "tags", "rank", "version" }], "hasMore": boolean, "nextCursor": string | null }` — plus `superseded_by` on an entry that a newer memory supersedes (superseded entries are still returned, only marked). Pass `nextCursor` back as `cursor` to retrieve the next page. With `paths` the result is a single bounded page: `hasMore` is always false and `nextCursor` always null.',
   },
   {
     name: 'memory.archive',
