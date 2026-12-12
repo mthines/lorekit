@@ -55,6 +55,14 @@ test('local: only covered lessons, most specific first, per-glob and total caps 
   assert.equal(keysOf(defaultCap).filter((k) => k.includes('@packages/billing/**')).length, 2);
 });
 
+test('local: a path-scoped search defaults to 20 lessons and clamps limit to 100, as the hosted tool does', async () => {
+  const store = createLocalStore(tmpDir());
+  await seed(store, Array.from({ length: 120 }, (_, i) => `r::l${i}@lib/dir${i}/**`));
+  const paths = Array.from({ length: 120 }, (_, i) => `lib/dir${i}/a.ts`);
+  assert.equal((await searchWithPaths(store, { scopes: [SCOPE], paths })).entries.length, 20);
+  assert.equal((await searchWithPaths(store, { scopes: [SCOPE], paths, limit: 500 })).entries.length, 100);
+});
+
 test('local: a search without paths still returns every match, ignoring limit as before', async () => {
   const store = createLocalStore(tmpDir());
   await seed(store, ['a::x@lib/**', 'b::x@lib/**', 'c::x@lib/**']);

@@ -20,8 +20,8 @@ import { rankByPaths } from '../shared/lesson-paths-pure.mjs';
 
 // The shared tail of a path-scoped search, so both store classes answer alike.
 function rankPathScoped(entries, { paths, limit, perGlobLimit }) {
-  const opts = {};
-  if (Number.isInteger(limit) && limit > 0) opts.limit = limit;
+  // The hosted tool's page: default 20, at most 100.
+  const opts = { limit: Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : 20 };
   if (Number.isInteger(perGlobLimit) && perGlobLimit > 0) opts.perGlobLimit = perGlobLimit;
   return rankByPaths(entries, paths, opts);
 }
