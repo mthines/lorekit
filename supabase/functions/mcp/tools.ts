@@ -47,6 +47,13 @@ import { pgArrayLiteral, resolveKindHost, toTagList } from '../_shared/schemas/t
 import { rankLessons, selectDiverse } from '../_shared/ranking/lesson-rank.ts';
 import type { RankableLesson } from '../_shared/ranking/lesson-rank.ts';
 import { outcomeFromTags } from '../_shared/ranking/outcome-signal.ts';
+import {
+  DEFAULT_PER_GLOB_LIMIT,
+  candidateKeyRegex,
+  groupBySignature,
+  postgrestMatchFilter,
+  rankByPaths,
+} from '../_shared/ranking/lesson-paths.ts';
 import type { DbClient } from '../_shared/db/db-client.ts';
 import { recordMemoryReads } from '../_shared/telemetry/memory-reads.ts';
 import { recordCitations } from '../_shared/telemetry/citations.ts';
@@ -448,6 +455,31 @@ export async function toolRead(
 const UNSCOPED_READ_CANDIDATE_LIMIT = 50;
 
 /**
+ * How many lessons a path-scoped search or a `group_by: "sig"` list reads before
+ * ranking or folding in TypeScript. A path-scoped search narrows to plausible
+ * keys in the database first, so this bounds the matching lessons, not the
+ * store; PostgREST's own row cap is 1000 either way.
+ */
+const PATH_CANDIDATE_LIMIT = 1000;
+
+/** Validate `paths` / `per_glob_limit` from raw JSON-RPC params. Returns null when no path-scoped read was asked for. */
+function parsePathsParams(params: Params): { paths: string[]; perGlobLimit: number } | null {
+  const { paths, per_glob_limit: perGlob, cursor } = params;
+  if (paths === undefined || paths === null) {
+    if (perGlob !== undefined) throw new UserInputError('per_glob_limit needs paths');
+    return null;
+  }
+  if (!Array.isArray(paths) || paths.length === 0 || paths.length > 1000 || paths.some((p) => typeof p !== 'string' || p.length === 0 || p.length > 512)) {
+    throw new UserInputError('Invalid paths: expected 1 to 1000 non-empty strings of at most 512 characters');
+  }
+  if (perGlob !== undefined && (!Number.isInteger(perGlob) || perGlob < 1 || perGlob > 100)) {
+    throw new UserInputError('Invalid per_glob_limit: expected an integer from 1 to 100');
+  }
+  if (cursor !== undefined) throw new UserInputError('cursor cannot be combined with paths: a path-scoped read is one bounded page');
+  return { paths: paths as string[], perGlobLimit: (perGlob as number | undefined) ?? DEFAULT_PER_GLOB_LIMIT };
+}
+
+/**
  * Batch mode behind `memory.read`'s `refs` field (R1, R4, R6, R7).
  *
  * One `.eq('scope', s).in('key', keys)` query per DISTINCT scope (plan D5),
@@ -599,6 +631,33 @@ export async function toolList(
   // a superseded record still appears, it is only marked.
   const supersededBy = (ids: (string | undefined)[]) =>
     fetchSupersededBy(tracedDb, ids, (q) => (userId ? applyTenantScope(q, userId, orgIds, keyScoping) : q));
+
+  if (params.group_by !== undefined) {
+    if (params.group_by !== 'sig') throw new UserInputError(`Invalid group_by "${params.group_by}": expected "sig"`);
+    // ── Signature groups: the same lessons folded across `@<glob>` suffixes ──
+    // One bounded read of the identity columns only (no `value`), folded in
+    // TypeScript. `limit`, `cursor`, `order` and `view` do not apply to groups.
+    let groupQuery = tracedDb
+      .from('memories')
+      .select('id,scope,key,seen_count,origin_pr')
+      .is('archived_at', null)
+      .or('expires_at.is.null,expires_at.gt.now()')
+      .order('updated_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(PATH_CANDIDATE_LIMIT);
+    if (scope) groupQuery = groupQuery.eq('scope', scope);
+    if (userId) groupQuery = applyTenantScope(groupQuery, userId, orgIds, keyScoping);
+    if (tags.length) groupQuery = groupQuery.overlaps('tags', pgArrayLiteral(tags));
+    if (kind) groupQuery = groupQuery.eq('kind', kind);
+    if (host) groupQuery = groupQuery.eq('host', host);
+    const { data: groupData, error: groupError } = await groupQuery;
+    if (groupError) throw new Error(groupError.message);
+    const groupRows = groupData ?? [];
+    const groups = groupBySignature(groupRows);
+    span.setAttributes({ 'lorekit.result.count': groups.length, 'lorekit.candidate_count': groupRows.length });
+    // A summary of identity columns, not the lessons' content: no per-memory read is counted.
+    return { groups, truncated: groupRows.length >= PATH_CANDIDATE_LIMIT };
+  }
 
   if (ranked) {
     // ── Ranked path (D1/D2/D4/D8) ─────────────────────────────────────────
@@ -821,27 +880,36 @@ export async function toolSearch(
   const { q, scopes, tags: rawTags, limit = 20, cursor: cursorParam } = params;
   // `params` is raw JSON-RPC, so `tags` can arrive as any shape — see toTagList.
   const tags = toTagList(rawTags);
-  if (!q) throw new UserInputError('q is required');
+  const pathScope = parsePathsParams(params);
+  if (!q && !pathScope) throw new UserInputError('q or paths is required');
   const pageLimit = Math.min(limit, 100);
 
   // See toolList's identical comment: recorded pre-clamp so a capped call is
   // distinguishable from one that got everything it asked for.
   span.setAttributes({
-    'lorekit.search.query': q,
+    ...(q ? { 'lorekit.search.query': q } : {}),
     'lorekit.requested_limit': limit,
     'lorekit.limit_capped': limit > pageLimit,
+    'lorekit.search.path_scoped': pathScope !== null,
+    ...(pathScope ? { 'lorekit.search.path_count': pathScope.paths.length } : {}),
   });
 
   const tracedDb = createTracedClient(db, span);
-  let query = tracedDb
+  // `textSearch` stays directly after `select`, where it always was, so a search without `paths` issues the same calls.
+  const selected = tracedDb
     .from('memories')
-    .select('id,key,value,scope,tags,updated_at,version')
-    .textSearch('fts', q, { type: 'websearch', config: 'english' })
+    .select(pathScope ? 'id,key,value,scope,tags,updated_at,version,seen_count' : 'id,key,value,scope,tags,updated_at,version');
+  let query = (q ? selected.textSearch('fts', q, { type: 'websearch', config: 'english' }) : selected)
     .is('archived_at', null)
     .or('expires_at.is.null,expires_at.gt.now()')
     .order('updated_at', { ascending: false })
     .order('id', { ascending: false })
-    .limit(pageLimit + 1);
+    // A path-scoped read narrows by key below, so its window is the bounded
+    // candidate set the ranking runs over, not one page plus a sentinel.
+    .limit(pathScope ? PATH_CANDIDATE_LIMIT : pageLimit + 1);
+  // BEFORE the limit: only lessons whose key could be covered by a changed path
+  // reach the window, so the right lesson cannot rank sixth and be cut off.
+  if (pathScope) query = query.or(postgrestMatchFilter('key', candidateKeyRegex(pathScope.paths)));
   // Tenant .or() and the scope-glob .or() below are applied as two separate
   // .or() calls, which PostgREST ANDs together — never merged into one
   // filter (see tenant-scope.ts and the Edge Cases note in plan.md).
@@ -879,8 +947,21 @@ export async function toolSearch(
   }
   const { data, error } = await query;
   if (error) throw new Error(error.message);
-  const rows = (data ?? []).map((row, i) => ({ ...row, rank: 1 - i * 0.05 }));
-  const page = buildPage(rows, pageLimit, 'updated_at');
+  // Path-scoped: exact ranking in TypeScript over the narrowed window, one bounded
+  // page — `cursor` is refused above, so `hasMore` is false by contract (see toolList's ranked path).
+  type PathRow = { id: string; key: string; seen_count?: number } & Record<string, unknown>;
+  const ranked = pathScope
+    ? rankByPaths((data ?? []) as PathRow[], pathScope.paths, { limit: pageLimit, perGlobLimit: pathScope.perGlobLimit })
+    : null;
+  if (ranked) span.setAttributes({ 'lorekit.candidate_count': (data ?? []).length });
+  // `seen_count` was selected only to order by it; it is not part of the wire entry.
+  const page = ranked
+    ? {
+        entries: ranked.map(({ seen_count: _seen, ...row }, i) => ({ ...row, rank: 1 - i * 0.05 })),
+        hasMore: false,
+        nextCursor: null,
+      }
+    : buildPage((data ?? []).map((row, i) => ({ ...row, rank: 1 - i * 0.05 })), pageLimit, 'updated_at');
   span.setAttributes({ 'lorekit.result.count': page.entries.length });
   // memory.search is a BULK read for the per-memory counter (migration 00077).
   recordMemoryReads(db, span, page.entries.map((e) => e.id), 'bulk');

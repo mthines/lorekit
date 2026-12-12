@@ -31,6 +31,7 @@ import { createRemoteStore } from '../store/remote.mjs';
 import { deriveOrigin, mergeOrigin } from '../shared/origin.mjs';
 import { readScopeInventory } from '../store/scope-inventory.mjs';
 import { inferKindHostFromTags } from '../shared/lessons-view.mjs';
+import { groupBySignature } from '../shared/lesson-paths-pure.mjs';
 // Generated from packages/schemas/src/shared/tool-catalog.ts — the same declaration the
 // hosted MCP server renders `tools/list` from. Committed and zero-dep because
 // this is a published package that cannot import the workspace schemas.
@@ -62,6 +63,9 @@ const MEMORY_KINDS = ['lesson', 'bus', 'signal'];
  * returns every bucket. Throwing keeps the contract uniform.
  */
 function validateListArgs(a = {}) {
+  if (a.group_by !== undefined && a.group_by !== 'sig') {
+    throw new Error(`Invalid group_by "${a.group_by}": expected "sig"`);
+  }
   if (a.view !== undefined && !LIST_VIEWS.includes(a.view)) {
     throw new Error(`Invalid view "${a.view}": expected "full" or "summary"`);
   }
@@ -159,6 +163,7 @@ const TAXONOMY_FETCH_LIMIT = 100;
  */
 export async function listWithFilters(store, a = {}) {
   validateListArgs(a);
+  if (a.group_by) return listSignatureGroups(store, a);
   const filtering = Boolean(a.kind || a.host);
   if (!filtering) return projectListView(await store.list(a), a.view);
 
@@ -204,6 +209,74 @@ export async function listWithFilters(store, a = {}) {
   );
 }
 
+/**
+ * `memory.list` with `group_by: "sig"`: the matching lessons folded by key
+ * signature (`@<glob>` suffix removed) — the hosted tool's answer, built from
+ * this store's own reads. Reads at most `GROUP_READ_CAP` lessons and says so
+ * (`truncated`); `limit`, `cursor`, `order` and `view` do not apply to groups.
+ *
+ * The remote store serves at most 100 rows a page, so it is paged by cursor;
+ * the local store has no page limit and is read in one call.
+ */
+const GROUP_READ_CAP = 1000;
+const REMOTE_PAGE = 100;
+
+export async function listSignatureGroups(store, a = {}) {
+  const { group_by: _g, limit: _l, cursor: _c, order: _o, view: _v, ...rest } = a;
+  const raw = [];
+  let more = false;
+  if (store.mode === 'remote') {
+    let cursor;
+    for (;;) {
+      const page = await store.list({ ...rest, limit: REMOTE_PAGE, cursor });
+      if (!page?.ok) return page;
+      raw.push(...page.entries);
+      more = Boolean(page.hasMore && page.nextCursor);
+      if (!more || raw.length >= GROUP_READ_CAP) break;
+      cursor = page.nextCursor;
+    }
+  } else {
+    const page = await store.list({ ...rest, limit: GROUP_READ_CAP });
+    if (!page?.ok) return page;
+    raw.push(...page.entries);
+    more = raw.length >= GROUP_READ_CAP;
+  }
+  const entries = filterListTaxonomy({ ok: true, entries: raw }, a).entries.slice(0, GROUP_READ_CAP);
+  return { ok: true, groups: groupBySignature(entries), truncated: more || raw.length >= GROUP_READ_CAP };
+}
+
+/**
+ * Validate the path-scoped arguments of a `memory.search` call, with the hosted
+ * tool's rules and wording: a path-scoped read is one bounded page, so
+ * `cursor` is refused with it, and `per_glob_limit` means nothing without it.
+ */
+function validateSearchArgs(a = {}) {
+  const { paths, per_glob_limit: perGlob, cursor } = a;
+  if (paths === undefined || paths === null) {
+    if (perGlob !== undefined) throw new Error('per_glob_limit needs paths');
+    return;
+  }
+  if (
+    !Array.isArray(paths) || paths.length === 0 || paths.length > 1000
+    || paths.some((p) => typeof p !== 'string' || p.length === 0 || p.length > 512)
+  ) {
+    throw new Error('Invalid paths: expected 1 to 1000 non-empty strings of at most 512 characters');
+  }
+  if (perGlob !== undefined && (!Number.isInteger(perGlob) || perGlob < 1 || perGlob > 100)) {
+    throw new Error('Invalid per_glob_limit: expected an integer from 1 to 100');
+  }
+  if (cursor !== undefined) {
+    throw new Error('cursor cannot be combined with paths: a path-scoped read is one bounded page');
+  }
+}
+
+/** `memory.search`: the store's own search, plus `paths` / `per_glob_limit` under the store's camelCase name. */
+export function searchWithPaths(store, a = {}) {
+  validateSearchArgs(a);
+  const { per_glob_limit: perGlobLimit, ...rest } = a;
+  return store.search(perGlobLimit === undefined ? rest : { ...rest, perGlobLimit });
+}
+
 // tool name → (store, args, ctx) → store result. The store destructures the
 // args it needs, so the raw `arguments` object is passed straight through.
 // `ctx.root` is the resolved project root (`--dir`), NOT the process cwd — an
@@ -224,7 +297,7 @@ const MEMORY_DISPATCH = {
   // contract identical to the hosted one on both store backends, which is the
   // whole point of `MEMORY_TOOL_DEFS` mirroring the catalog.
   'memory.list': (store, a) => listWithFilters(store, a),
-  'memory.search': (store, a) => store.search(a),
+  'memory.search': (store, a) => searchWithPaths(store, a),
   'memory.delete': (store, a) => store.delete(a),
   'memory.archive': (store, a) => store.archive(a),
   // The counterpart to archive. Both stores have implemented `restore` all

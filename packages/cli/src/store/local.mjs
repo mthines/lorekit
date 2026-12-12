@@ -16,6 +16,15 @@ import { isLive, parseTtlDays, resolveExpiresAt } from './ttl.mjs';
 import { seenCountOf, withReadFields, updatedAtOf, versionOf } from './entry-fields.mjs';
 import { pickScopeWinner } from '../shared/scope-precedence.mjs';
 import { matchesTags } from '../shared/lessons-pure.mjs';
+import { rankByPaths } from '../shared/lesson-paths-pure.mjs';
+
+// The shared tail of a path-scoped search, so both store classes answer alike.
+function rankPathScoped(entries, { paths, limit, perGlobLimit }) {
+  const opts = {};
+  if (Number.isInteger(limit) && limit > 0) opts.limit = limit;
+  if (Number.isInteger(perGlobLimit) && perGlobLimit > 0) opts.perGlobLimit = perGlobLimit;
+  return rankByPaths(entries, paths, opts);
+}
 
 export function createLocalStore(baseDir) {
   return new LocalStore(baseDir);
@@ -447,12 +456,19 @@ class LocalStore {
   // `walkLimit`, NOT `limit`, so it is local-only: `RemoteStore.search` reads
   // `limit` (→ `body.limit`) and a shared name would truncate the remote hit
   // set pre-ranking, which the per-prompt caller must not do.
-  async search({ q, scopes, tags, walkLimit } = {}) {
+  //
+  // `paths` (the changed repo paths) keeps only lessons whose `@<glob>` key
+  // suffix covers one, most specific first, capped by `limit` and
+  // `perGlobLimit` — the same answer the hosted `memory.search` gives
+  // (`lesson-paths-pure.mjs`). It needs every match to rank, so it ignores
+  // `walkLimit`.
+  async search({ q, scopes, tags, walkLimit, paths, limit, perGlobLimit } = {}) {
     const needles = (Array.isArray(q) ? q : [q])
       .map((n) => String(n || '').toLowerCase())
       .filter(Boolean);
     const matchAll = needles.length === 0;
-    const cap = Number.isInteger(walkLimit) && walkLimit > 0 ? walkLimit : Infinity;
+    const pathScoped = Array.isArray(paths) && paths.length > 0;
+    const cap = !pathScoped && Number.isInteger(walkLimit) && walkLimit > 0 ? walkLimit : Infinity;
     const out = [];
     for (const scope of scopes || []) {
       if (out.length >= cap) break;
@@ -465,6 +481,7 @@ class LocalStore {
         }
       }
     }
+    if (pathScoped) return { ok: true, entries: rankPathScoped(out, { paths, limit, perGlobLimit }) };
     return { ok: true, entries: out };
   }
 
@@ -767,13 +784,18 @@ class TwoTierStore {
     return this.home.restore({ scope, key });
   }
 
-  async search({ q, scopes, tags, walkLimit } = {}) {
+  async search({ q, scopes, tags, walkLimit, paths, limit, perGlobLimit } = {}) {
     const id = (e) => `${e.scope}\x00${e.key}`;
     const homeRes = await this.home.search({ q, scopes, tags, walkLimit });
     const projRes = this.projectActive()
       ? await this.project.search({ q, scopes, tags, walkLimit })
       : { entries: [] };
     const merged = mergeByKey(projRes.entries, homeRes.entries, id);
+    // Ranking decides over BOTH tiers at once, so it runs on the merged set; a
+    // `walkLimit` budget never applies to it (see LocalStore.search).
+    if (Array.isArray(paths) && paths.length > 0) {
+      return { ok: true, entries: rankPathScoped(merged, { paths, limit, perGlobLimit }) };
+    }
     if (!Number.isInteger(walkLimit) || walkLimit <= 0) return { ok: true, entries: merged };
 
     // Each tier is walked under its OWN `walkLimit` (that bound exists to stop

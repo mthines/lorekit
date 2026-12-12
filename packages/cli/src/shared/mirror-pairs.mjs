@@ -68,6 +68,10 @@ export const mirrorPairs = [
   // `lesson-rank-parity.spec.ts` instead.
   { core: 'packages/mcp-core/src/ranking/lesson-rank.ts', edge: 'supabase/functions/_shared/ranking/lesson-rank.ts', driftChecked: true },
   { core: 'packages/mcp-core/src/ranking/outcome-signal.ts', edge: 'supabase/functions/_shared/ranking/outcome-signal.ts', driftChecked: true },
+  // The `@<glob>` key convention behind `memory.search`'s `paths` and
+  // `memory.list`'s `group_by: "sig"`. Also has a cross-LANGUAGE twin, the CLI's
+  // `lesson-paths-pure.mjs`, guarded behaviourally by `lesson-paths-parity.spec.ts`.
+  { core: 'packages/mcp-core/src/ranking/lesson-paths.ts', edge: 'supabase/functions/_shared/ranking/lesson-paths.ts', driftChecked: true },
   { core: 'packages/mcp-core/src/provenance/embedding.ts', edge: 'supabase/functions/_shared/embedding/embedding.ts', driftChecked: true },
   { core: 'packages/mcp-core/src/audit/rest-audit-actor.ts', edge: 'supabase/functions/_shared/audit/rest-audit-actor.ts', driftChecked: true },
   { core: 'packages/mcp-core/src/rest/rest-response-outcome.ts', edge: 'supabase/functions/_shared/rest/rest-response-outcome.ts', driftChecked: true },

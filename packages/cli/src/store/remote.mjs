@@ -242,7 +242,12 @@ class RemoteStore {
   // existing caller is unaffected. It exists for the callers on a user's
   // critical path, which would rather answer nothing than stall (see
   // `PROMPT_FETCH_TIMEOUT_MS` in `core/lessons.mjs`).
-  async search({ q, scopes, tags, limit, cursor, timeoutMs } = {}) {
+  //
+  // `paths` / `perGlobLimit` ask the SERVER to narrow to lessons whose `@<glob>`
+  // key suffix covers a changed path, before its limit, and rank them most
+  // specific first (`POST /memories/search`, `lesson-paths.ts`). A path-scoped
+  // read is one bounded page, so `cursor` is dropped rather than sent.
+  async search({ q, scopes, tags, limit, cursor, timeoutMs, paths, perGlobLimit } = {}) {
     // A list of terms collapses into ONE `websearch` query joined by `OR`, so a
     // multi-term failure lookup is a single round-trip (the server FTS ORs them
     // and stems each). `failureQuery` distils terms to `[a-z0-9]+` tokens, so no
@@ -253,7 +258,10 @@ class RemoteStore {
     if (scopes?.length) body.scopes = scopes;
     if (tags?.length) body.tags = tags;
     if (limit) body.limit = limit;
-    if (cursor) body.cursor = cursor;
+    if (paths?.length) {
+      body.paths = paths;
+      if (perGlobLimit) body.per_glob_limit = perGlobLimit;
+    } else if (cursor) body.cursor = cursor;
     const res = await this._rest('/memories/search', { method: 'POST', body, timeoutMs });
     if (!res.ok) return { ok: false, error: res.error, networkError: res.networkError };
     const data = res.data ?? {};

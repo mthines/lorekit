@@ -14,6 +14,10 @@ import { keyRestriction } from '../../_shared/api/auth.ts';
 import { applyFilter } from '../../_shared/api/filter.ts';
 import { recordMemoryReads } from '../../_shared/telemetry/memory-reads.ts';
 import { safeValidateScope } from '../../_shared/scope/scope.ts';
+import { candidateKeyRegex, postgrestMatchFilter, rankByPaths, DEFAULT_PER_GLOB_LIMIT } from '../../_shared/ranking/lesson-paths.ts';
+
+/** The window a path-scoped search ranks in TypeScript — see `PATH_CANDIDATE_LIMIT` in `mcp/tools.ts`. */
+const PATH_CANDIDATE_LIMIT = 1000;
 
 type MemoryRow = Tables<'memories'>;
 
@@ -25,7 +29,7 @@ export async function handleSearch(
   if (!v.ok) return v.response;
   const body = v.data;
 
-  span.setAttributes({ 'lorekit.operation': 'memories.search', ...(body.q ? { 'lorekit.query': body.q } : {}), 'lorekit.filtered': body.filter !== undefined, 'lorekit.limit': body.limit });
+  span.setAttributes({ 'lorekit.operation': 'memories.search', ...(body.q ? { 'lorekit.query': body.q } : {}), 'lorekit.filtered': body.filter !== undefined, 'lorekit.limit': body.limit, 'lorekit.search.path_scoped': body.paths !== undefined, ...(body.paths ? { 'lorekit.search.path_count': body.paths.length } : {}) });
 
   const tracedDb = createTracedClient(db, span);
 
@@ -36,7 +40,8 @@ export async function handleSearch(
     .or('expires_at.is.null,expires_at.gt.now()')
     .order('updated_at', { ascending: false })
     .order('id', { ascending: false })
-    .limit(body.limit + 1);
+    // A path-scoped read narrows by key below and ranks the window in TypeScript.
+    .limit(body.paths ? PATH_CANDIDATE_LIMIT : body.limit + 1);
 
   // api_key auth uses service-role client (bypasses RLS) — apply tenant filter.
   // JWT auth uses RLS-scoped client — RLS handles visibility automatically.
@@ -45,6 +50,8 @@ export async function handleSearch(
     q = applyRestTenantScope(q, auth.userId, orgIds, keyRestriction(auth));
   }
   if (body.q) q = q.textSearch('fts', body.q, { type: 'websearch', config: 'english' });
+  // BEFORE the limit: only lessons whose key could be covered by a changed path reach the window.
+  if (body.paths) q = q.or(postgrestMatchFilter('key', candidateKeyRegex(body.paths)));
   // Early refusal for a NAMED scope outside the key's allowlist (00068): a
   // plain 403 beats an empty page, which reads as "there is nothing there".
   const deniedScope = firstDeniedScope(auth, body.scopes ?? []);
@@ -70,7 +77,15 @@ export async function handleSearch(
 
   const { data, error } = await q;
   if (error) { span.error(`DB: ${error.message}`); throw error; }
-  const page = buildPage(data ?? [], body.limit);
+  // Path-scoped: most specific first, one bounded page (`cursor` is refused by the schema).
+  const page = body.paths
+    ? {
+        entries: rankByPaths(data ?? [], body.paths, { limit: body.limit, perGlobLimit: body.per_glob_limit ?? DEFAULT_PER_GLOB_LIMIT }),
+        hasMore: false,
+        nextCursor: null,
+      }
+    : buildPage(data ?? [], body.limit);
+  if (body.paths) span.setAttributes({ 'lorekit.candidate_count': (data ?? []).length });
   span.setAttributes({ 'lorekit.result_count': page.entries.length });
   // Record count for the router's usage event — see RESULT_COUNT_HEADER.
   // `superseded_by` (00120): one query over the page, same visibility. Search
