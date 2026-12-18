@@ -22,7 +22,7 @@
 // dependencies, like the rest of the CLI.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createLocalStore } from './local.mjs';
 import { versionOf } from './entry-fields.mjs';
 import { FIELDS, mergeAttributes } from './format.mjs';
@@ -110,10 +110,10 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
     fs.renameSync(tmp, file);
   }
   // Remove a queued note, but only the one the caller replayed: a note queued
-  // again meanwhile (a newer `queued_at`) stays.
-  function dropQueued(scope, key, queuedAt) {
+  // again meanwhile (another `id`) stays.
+  function dropQueued(scope, key, id) {
     const current = getQueued(scope, key);
-    if (!current || (queuedAt !== undefined && current.queued_at !== queuedAt)) return;
+    if (!current || (id !== undefined && current.id !== id)) return;
     try {
       fs.unlinkSync(outboxFile(scope, key));
     } catch { /* already gone */ }
@@ -177,49 +177,73 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
   // ── Resync ────────────────────────────────────────────────────────────────
   let flushing = false;
 
-  // The remote's current copy of a note we could not write, or null.
-  async function remoteCopy(item) {
-    const got = await remote.read({ scope: item.scope, key: item.key });
-    return got.ok ? got.entry : null;
+  // A resync and the queueing of an offline write each read the outbox, then
+  // change it after an await. Run them one at a time so neither works from a
+  // picture the other has already changed. (A second process sharing the folder
+  // is covered by `settleReplayed` and the conflict file, never by this.)
+  let lock = Promise.resolve();
+  const exclusive = (fn) => {
+    const run = lock.then(fn, fn);
+    lock = run.catch(() => {});
+    return run;
+  };
+
+  // The remote's current copy of a note we could not write: `{ ok, entry }`, or the failed read.
+  const remoteCopy = (item) => remote.read({ scope: item.scope, key: item.key });
+
+  // The remote took a queued note. If the same note was queued again while it
+  // was in flight, that newer one now builds on the version the remote just made.
+  function settleReplayed(item, version) {
+    const current = getQueued(item.scope, item.key);
+    if (current && current.id !== item.id) {
+      if (Number.isInteger(version)) putQueued({ ...current, base_version: version });
+    } else {
+      dropQueued(item.scope, item.key, item.id);
+    }
   }
 
-  async function flush() {
-    if (flushing) return null;
+  function flush() {
+    if (flushing) return Promise.resolve(null);
+    flushing = true;
+    return exclusive(runFlush).finally(() => { flushing = false; });
+  }
+
+  async function runFlush() {
     const box = readOutbox();
     if (!box.length) return null;
-    flushing = true;
     const summary = { synced: 0, conflicts: 0 };
-    try {
-      for (const item of box) {
-        const res = await remote.write({ ...item.args, expected_version: item.base_version });
-        if (res.ok) {
-          summary.synced++;
-          dropQueued(item.scope, item.key, item.queued_at);
-          const entry = cache.getEntry({ scope: item.scope, key: item.key });
-          if (entry && Number.isInteger(res.version)) cache.putEntry({ ...entry, version: res.version });
-          continue;
-        }
-        // Nothing here is the note's fault: keep the queue and try on the next successful call.
-        if (isOutage(res) || res.unusable || res.httpStatus === 401 || res.httpStatus === 403
-          || (res.httpStatus === 429 && res.code !== 'memory_cap')) break;
+    for (const item of box) {
+      const res = await remote.write({ ...item.args, expected_version: item.base_version });
+      if (res.ok) {
+        summary.synced++;
+        settleReplayed(item, res.version);
+        const entry = cache.getEntry({ scope: item.scope, key: item.key });
+        if (entry && !isPending(item.scope, item.key) && Number.isInteger(res.version)) cache.putEntry({ ...entry, version: res.version });
+        continue;
+      }
+      // Nothing here is the note's fault: keep the queue and try on the next successful call.
+      if (isOutage(res) || res.unusable || res.httpStatus === 401 || res.httpStatus === 403
+        || (res.httpStatus === 429 && res.code !== 'memory_cap')) break;
 
-        // Another version won, or the server refuses the note. A twin write that
-        // already landed (the replay itself timed out earlier) is a success.
-        const theirs = await remoteCopy(item);
-        if (theirs && String(theirs.value ?? '') === String(item.args.value ?? '')) {
-          summary.synced++;
-          dropQueued(item.scope, item.key, item.queued_at);
-          cache.putEntry(toCacheEntry(theirs));
-          continue;
-        }
-        saveConflict(item, res);
-        summary.conflicts++;
-        dropQueued(item.scope, item.key, item.queued_at);
+      // Another version won, or the server refuses the note. A twin write that
+      // already landed (the replay itself timed out earlier) is a success.
+      const got = await remoteCopy(item);
+      if (isOutage(got) || got.unusable) break; // cannot tell yet: keep it queued
+      const theirs = got.ok ? got.entry : null;
+      // The hosted write trims the value, so compare trimmed.
+      if (theirs && String(theirs.value ?? '').trim() === String(item.args.value ?? '').trim()) {
+        summary.synced++;
+        settleReplayed(item, versionOf(theirs));
+        if (!isPending(item.scope, item.key)) cache.putEntry(toCacheEntry(theirs));
+        continue;
+      }
+      saveConflict(item, res);
+      summary.conflicts++;
+      dropQueued(item.scope, item.key, item.id);
+      if (!isPending(item.scope, item.key)) {
         if (theirs) cache.putEntry(toCacheEntry(theirs));
         else await cache.delete({ scope: item.scope, key: item.key, force: true });
       }
-    } finally {
-      flushing = false;
     }
     return summary;
   }
@@ -262,6 +286,42 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
     dropQueued(scope, key);
     cache.delete({ scope, key, force: true });
   };
+
+  async function removal(name, args) {
+    const { res, offline } = await viaRemote(() => remote[name](args));
+    if (offline) return unreachable(res);
+    if (!res.ok) return res;
+    settle(args.scope, args.key);
+    return withSync(res);
+  }
+
+  async function enqueue(args) {
+    const queued = getQueued(args.scope, args.key);
+    const cached = cache.getEntry({ scope: args.scope, key: args.key });
+    const base = queued
+      ? queued.base_version
+      : (Number.isInteger(args.expected_version) ? args.expected_version : (cached ? versionOf(cached) : 0));
+    const saved = await cache.write(args);
+    if (!saved.ok) return saved;
+    const { expected_version: _ignored, ...queuedArgs } = args;
+    putQueued({ id: randomUUID(), scope: args.scope, key: args.key, args: queuedArgs, base_version: base, queued_at: new Date().toISOString() });
+    return {
+      ok: true,
+      entry: saved.entry,
+      error: null,
+      httpStatus: null,
+      retryAfter: null,
+      networkError: null,
+      unusable: false,
+      version: null,
+      seen_count: null,
+      code: null,
+      queued: true,
+      offline: true,
+      source: 'cache',
+      note: OFFLINE_NOTE,
+    };
+  }
 
   const methods = {
     list: (args = {}) => read('list', args, {
@@ -320,44 +380,12 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
 
       // Offline: save it here and queue it. The version the cache last saw is
       // what the resync will insist on, so it can never overwrite a newer note.
-      const queued = getQueued(args.scope, args.key);
-      const cached = cache.getEntry({ scope: args.scope, key: args.key });
-      const base = queued
-        ? queued.base_version
-        : (Number.isInteger(args.expected_version) ? args.expected_version : (cached ? versionOf(cached) : 0));
-      const saved = await cache.write(args);
-      if (!saved.ok) return saved;
-      const { expected_version: _ignored, ...queuedArgs } = args;
-      putQueued({ scope: args.scope, key: args.key, args: queuedArgs, base_version: base, queued_at: new Date().toISOString() });
-      return {
-        ok: true,
-        entry: saved.entry,
-        error: null,
-        httpStatus: null,
-        retryAfter: null,
-        networkError: null,
-        unusable: false,
-        version: null,
-        seen_count: null,
-        code: null,
-        queued: true,
-        offline: true,
-        source: 'cache',
-        note: OFFLINE_NOTE,
-      };
+      return exclusive(() => enqueue(args));
     },
 
     // A note removed on the remote must not come back from the cache, or be re-sent from the queue.
-    async delete(args = {}) {
-      const res = await remote.delete(args);
-      if (res.ok) settle(args.scope, args.key);
-      return res;
-    },
-    async archive(args = {}) {
-      const res = await remote.archive(args);
-      if (res.ok) settle(args.scope, args.key);
-      return res;
-    },
+    delete: (args = {}) => removal('delete', args),
+    archive: (args = {}) => removal('archive', args),
 
     // What an operator or a test can ask without reading files.
     cacheStatus: () => ({

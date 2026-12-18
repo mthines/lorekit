@@ -397,3 +397,79 @@ test('a repo config cannot turn the cache on, only the env or the user config', 
   const connection = { endpoint: ENDPOINT, token: 'lk_rw_t', usable: true };
   assert.equal(resolveControl({ connection, home: '/h', env: {}, repoConfig: { cache: true } }).cache, false);
 });
+
+test('a note edited again while its first version is being replayed is replayed on top of it, not filed as a conflict', async () => {
+  const { store, recover } = make();
+  let down = true;
+  let again = null;
+  const writes = [];
+  let version = 0;
+  await withHosted((call) => {
+    if (down) return 'down';
+    if (call.method === 'POST') {
+      writes.push([call.body.value, call.body.expected_version]);
+      if (call.body.value === 'A1') {
+        again = (async () => { down = true; await store.write({ scope: SCOPE, key: 'n', value: 'A2' }); down = false; })();
+      }
+      return { body: { version: ++version } };
+    }
+    return { body: { entries: [] } };
+  }, async () => {
+    await store.write({ scope: SCOPE, key: 'n', value: 'A1' });
+    down = false;
+    recover();
+    await store.list({ scope: SCOPE });
+    await again;
+    assert.equal(store.cacheStatus().pending, 1);
+    recover();
+    const out = await store.list({ scope: SCOPE });
+    assert.deepEqual(out.cache, { synced: 1, conflicts: 0 });
+    assert.deepEqual(writes, [['A1', 0], ['A2', 1]]);
+  });
+});
+
+test('a landed replay whose value the server trimmed still counts as synced', async () => {
+  const { store, recover } = make();
+  let down = false;
+  await withHosted((call) => {
+    if (down) return 'down';
+    if (call.method === 'POST') return { status: 409, body: { error: 'conflict', code: 'version_conflict', current_version: 2 } };
+    return { body: { entries: [row('n', 'text', 2)] } };
+  }, async () => {
+    await store.list({ scope: SCOPE });
+    down = true;
+    await store.write({ scope: SCOPE, key: 'n', value: 'text\n' });
+    down = false;
+    recover();
+    assert.deepEqual((await store.list({ scope: SCOPE })).cache, { synced: 1, conflicts: 0 });
+  });
+});
+
+test('a failed follow-up read keeps the rejected note queued instead of filing a conflict', async () => {
+  const { store, recover } = make();
+  let phase = 'down';
+  await withHosted((call) => {
+    if (phase === 'down') return 'down';
+    if (call.method === 'POST') { phase = 'read-fails'; return { status: 409, body: { error: 'conflict', code: 'version_conflict' } }; }
+    if (phase === 'read-fails' && call.url.includes('key=')) return 'down';
+    return { body: { entries: [] } };
+  }, async () => {
+    await store.write({ scope: SCOPE, key: 'n', value: 'x' });
+    phase = 'up';
+    recover();
+    await store.list({ scope: SCOPE });
+    assert.equal(store.cacheStatus().pending, 1);
+    assert.equal(store.cacheStatus().conflicts, 0);
+  });
+});
+
+test('delete does not wait out an outage once the breaker is open', async () => {
+  const { store } = make();
+  await withHosted(() => 'down', async (calls) => {
+    for (let i = 0; i < BREAKER_FAILURES; i++) await store.list({ scope: SCOPE });
+    const before = calls.length;
+    const out = await store.delete({ scope: SCOPE, key: 'n' });
+    assert.equal(out.ok, false);
+    assert.equal(calls.length, before);
+  });
+});
