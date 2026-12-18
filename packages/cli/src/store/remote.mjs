@@ -225,7 +225,7 @@ class RemoteStore {
     if (created_until) p.set('created_until', created_until);
     if (key_prefix) p.set('key_prefix', key_prefix);
     const res = await this._rest(`/memories?${p}`);
-    if (!res.ok) return { ok: false, error: res.error, networkError: res.networkError };
+    if (!res.ok) return { ok: false, error: res.error, networkError: res.networkError, httpStatus: res.httpStatus ?? null };
     const data = res.data ?? {};
     return {
       ok: true,
@@ -263,7 +263,7 @@ class RemoteStore {
       if (perGlobLimit) body.per_glob_limit = perGlobLimit;
     } else if (cursor) body.cursor = cursor;
     const res = await this._rest('/memories/search', { method: 'POST', body, timeoutMs });
-    if (!res.ok) return { ok: false, error: res.error, networkError: res.networkError };
+    if (!res.ok) return { ok: false, error: res.error, networkError: res.networkError, httpStatus: res.httpStatus ?? null };
     const data = res.data ?? {};
     return {
       ok: true,
@@ -297,7 +297,7 @@ class RemoteStore {
     if (limit) p.set('limit', String(limit));
     if (minScore != null) p.set('min_score', String(minScore));
     const res = await this._rest(`/memories/relevant?${p}`);
-    if (!res.ok) return { ok: false, error: res.error, networkError: res.networkError };
+    if (!res.ok) return { ok: false, error: res.error, networkError: res.networkError, httpStatus: res.httpStatus ?? null };
     const data = res.data ?? {};
     return {
       ok: true,

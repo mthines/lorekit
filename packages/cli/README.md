@@ -1001,6 +1001,7 @@ Both files share this schema — all fields optional:
   "mode": "local",         // off | local | remote
   "store": ".lorekit",     // project-tier store path (relative to root, or absolute)
   "deny": ["remote"],      // forbid modes outright — deny always wins, union across layers
+  "cache": true,           // remote mode: keep a local copy of hosted notes; fall back to it in an outage (env LOREKIT_CACHE wins)
 
   // ── Connection (repo config only — no token, safe to commit) ───────────────
   "mcp.endpoint": "https://<ref>.supabase.co/functions/v1/mcp",
@@ -1272,6 +1273,17 @@ also returns their headroom against the plan's memory cap.
 | `-h, --help` | Help |
 | `-v, --version` | Version |
 
+## Outages: the local cache
+
+With `LOREKIT_CACHE=on` (or `"cache": true` in `~/.lorekit/config.json`), remote mode keeps a read-through copy of the notes in `~/.lorekit/cache/<account>/`.
+
+- A read the hosted store cannot answer (network error, timeout, 5xx) is answered from the copy, with `stale: true` and `source: "cache"`. Nothing cached for the request is still an error.
+- A write it cannot take is saved in the copy and queued (`queued: true`).
+- When LoreKit answers again, the next call replays the queue with `expected_version` set to the version the copy last saw. The remote always wins a conflict; the losing note is saved under `conflicts/` and reported as `cache: { conflicts: n }`, never deleted or merged.
+- Two failed calls open a 30 second breaker, so an outage does not cost the 10 second timeout on every call.
+
+Off by default; remote mode only.
+
 ## Environment variables
 
 | Variable | Purpose |
@@ -1282,6 +1294,7 @@ also returns their headroom against the plan's memory cap.
 | `LOREKIT_STORE` | project-tier store directory (default `.lorekit`) |
 | `LOREKIT_MCP_URL` / `LOREKIT_ENDPOINT` | endpoint fallback |
 | `LOREKIT_TOKEN` | token fallback |
+| `LOREKIT_CACHE` | `on` caches hosted notes locally (`~/.lorekit/cache/`) and falls back to them when LoreKit is unreachable; offline writes queue and resync, the remote wins a conflict (default off) |
 | `NO_COLOR` | disable colored output |
 | `LOREKIT_TELEMETRY` | set to `0` / `off` / `false` to disable usage telemetry |
 | `DO_NOT_TRACK` | `1` also disables usage telemetry (cross-vendor standard) |
