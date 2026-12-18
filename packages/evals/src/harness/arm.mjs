@@ -235,7 +235,9 @@ export async function prepareArm(
  * `"<name>@builtin": false` switches one off.
  *
  * The list is every built-in seen so far (2.1.287, plus `privacy`, which a
- * later release added and preflight reported as `cc-plugin-privacy`) except
+ * later release added and preflight reported as `cc-plugin-privacy`, and
+ * `flag-gate`, `flag` and `verbs`, which another release added and preflight
+ * reported on a clean CI runner on 2026-12-18) except
  * `sec-default`, which is
  * enabled from managed policy only, so a session setting cannot switch it
  * either way. It is a request, like every flag here, so a built-in a later
@@ -246,6 +248,8 @@ export const BUILTIN_PLUGINS = Object.freeze([
   "agents-md",
   "claude-test",
   "diff",
+  "flag",
+  "flag-gate",
   "mermaid",
   "mods-guide",
   "plugin-authoring",
@@ -253,6 +257,7 @@ export const BUILTIN_PLUGINS = Object.freeze([
   "responsive-mode",
   "telemetry",
   "tips",
+  "verbs",
   "you-should-know",
 ]);
 
