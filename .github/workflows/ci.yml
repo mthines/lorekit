@@ -190,11 +190,11 @@ jobs:
           else
             echo "skill_version=false" >> "$GITHUB_OUTPUT"
           fi
-          # Preview-seed gate: the pure dataset/SQL builders `/preview --seed`
-          # runs against the shared preview project. `scripts/**` is outside
+          # Preview-seed gate: the pure dataset/SQL builders of the demo-data seeder
+          # (scripts/seed), kept for a future preview project. `scripts/**` is outside
           # `nx affected`, so without this job a change here would ship with
           # its own tests never having run.
-          if printf '%s\n' "$CHANGED" | grep -qE '^(scripts/seed/|\.github/workflows/(preview|rebuild-preview|ci)\.yml)'; then
+          if printf '%s\n' "$CHANGED" | grep -qE '^(scripts/seed/|\.github/workflows/ci\.yml)'; then
             echo "seed=true" >> "$GITHUB_OUTPUT"
           else
             echo "seed=false" >> "$GITHUB_OUTPUT"
@@ -845,7 +845,7 @@ jobs:
       contents: read
     env:
       # ── Smoke telemetry (job-wide) ────────────────────────────────────────────
-      # Same knobs as deploy.yml / preview.yml so the tagging is uniform, AND —
+      # Same knobs as deploy.yml so the tagging is uniform, AND —
       # unlike a plain `supabase start` — the local edge is given an OTLP endpoint
       # (the "Configure local edge OTLP export" step below) so its smoke spans
       # actually export to Dash0, tagged `deployment.environment.name=test`. Every

@@ -18,8 +18,7 @@ The guards need no browser, no network and no secrets, so they run in the
 | When | Website e2e | CLI smoke | MCP smoke |
 |------|-------------|-----------|-----------|
 | **Every PR** (`ci.yml`) | `web-e2e` job: a local production build against a local Supabase stack — public pages, the signed-out redirect of every dashboard page, and every dashboard page signed in as a throwaway user | offline lane, inside `cli:test` | local stdio server, inside `cli:test` |
-| **`/preview` on a PR** (`preview.yml`) | — | remote lane against the preview project | hosted server against the preview project |
-| **Merge → before production** (`deploy.yml`) | `e2e-web-staged`: the staged production build, before its domain is assigned (signed-in pages too when the merge leaves the API alone). Gates `promote-web-production` | remote lane in `smoke-preview`. Gates `deploy-production` | hosted server in `smoke-preview`. Gates `deploy-production` |
+| **Merge → before production** (`deploy.yml`) | `e2e-web-staged`: the staged production build, before its domain is assigned (signed-in pages too when the merge leaves the API alone). Gates `promote-web-production` | — (no hosted pre-production project; the offline lane ran on the PR) | — (the local stdio server ran on the PR) |
 | **Merge → after production** (`deploy.yml`) | `smoke-production`: `https://www.lorekit.io`, public + signed in. A failed page rolls both halves back; a failed test-account sign-in only warns | — (it writes; production is never written to by a smoke) | stdio handshake only (read-only) |
 
 ## Adding a website test

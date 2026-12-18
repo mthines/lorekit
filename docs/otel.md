@@ -1398,8 +1398,8 @@ projects reported `deployment.environment.name=local`, and edge traffic from the
 two was indistinguishable in Dash0.
 
 `deploy.yml` therefore sets the secret explicitly, in each half's *"Tag deploy in
-Dash0"* step: `preview` in the `deploy-preview` job, `production` in
-`deploy-production`. Set on **every** deploy rather than once by hand, so a
+Dash0"* step: `production` in `deploy-production` (a `preview` value
+was set by the retired `deploy-preview` job). Set on **every** deploy rather than once by hand, so a
 project restored from a snapshot — or one whose secrets were cleared — self-heals
 on the next promotion instead of quietly reverting to `local`.
 
@@ -1453,8 +1453,7 @@ than being passed through, so it can never invent a new environment in Dash0.
 
 ### Smoke / test runs are tagged `deployment.environment.name=test`
 
-Every smoke suite in the pipelines (`deploy.yml` smoke-preview/smoke-production,
-`preview.yml` smoke, `ci.yml` integration) sets `DEPLOYMENT_ENVIRONMENT=test`, so
+Every smoke suite in the pipelines (`deploy.yml` smoke-production, `ci.yml` integration) sets `DEPLOYMENT_ENVIRONMENT=test`, so
 all synthetic smoke telemetry filters apart from real traffic in Dash0 — even the
 production smoke, which runs against the production deployment. It reaches all
 three emitters through one knob:

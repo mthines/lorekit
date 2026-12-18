@@ -29,7 +29,7 @@ Values live in the sibling `environments.yml`, `ui.yml` and `telemetry.yml`; thi
 ## Data
 
 - No package seed script; local `fixtures.seed` stays `null` and runs use the account's existing data.
-- The preview Supabase project is seeded by `preview.yml` (`/preview --seed`) via `scripts/seed/seed-preview.mjs`: keys prefixed `preview-seed/`, tag `seed::preview`, org `preview-seed-org`. Locally: `node scripts/seed/seed-preview.mjs --psql postgresql://postgres:postgres@127.0.0.1:54322/postgres --user-email "$LOREKIT_TESTING_USER_NAME"` (needs `psql`). It refuses the production project.
+- The shared preview Supabase project and `preview.yml` (`/preview --seed`) were retired; `scripts/seed/seed-preview.mjs` remains for a future preview or local use: keys prefixed `preview-seed/`, tag `seed::preview`, org `preview-seed-org`. Locally: `node scripts/seed/seed-preview.mjs --psql postgresql://postgres:postgres@127.0.0.1:54322/postgres --user-email "$LOREKIT_TESTING_USER_NAME"` (needs `psql`). It refuses the production project.
 
 ## Telemetry
 
