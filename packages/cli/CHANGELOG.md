@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.81.0](https://github.com/mthines/lorekit/compare/cli-v1.80.0...cli-v1.81.0) (2026-12-18)
+
+
+### Features
+
+* **cli:** cache hosted notes locally and fall back to them in an outage ([#784](https://github.com/mthines/lorekit/issues/784)) ([6a4b23d](https://github.com/mthines/lorekit/commit/6a4b23dbf72b114197b979416fcf558e2da8379a))
+
 ## [1.80.0](https://github.com/mthines/lorekit/compare/cli-v1.79.3...cli-v1.80.0) (2026-12-12)
 
 
