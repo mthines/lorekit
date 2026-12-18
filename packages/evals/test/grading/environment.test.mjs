@@ -294,6 +294,12 @@ test("a prepared arm carries its own launch options", async () => {
     // `privacy` ignores its short alias: only the registered name switches it
     // off, and that is the name preflight reports (`cc-plugin-privacy`).
     assert.equal(settings.enabledPlugins["cc-plugin-privacy@builtin"], false);
+    // Built-ins a later release added: preflight named all three on a clean CI
+    // runner (`cc-plugin-flag-gate`, `cc-plugin-flag`, `cc-plugin-verbs`).
+    for (const name of ["flag-gate", "flag", "verbs"]) {
+      assert.equal(settings.enabledPlugins[`${name}@builtin`], false);
+      assert.equal(settings.enabledPlugins[`cc-plugin-${name}@builtin`], false);
+    }
     // Crucially NOT `hooks: {}` — `--settings` overrides every scope, so that
     // would switch off the harness's own SessionStart hook and silently turn
     // arm B into arm A.

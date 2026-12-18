@@ -32,11 +32,28 @@ import type { UsageClient } from './usage-stats.ts';
 export type MemoryReadKind = 'targeted' | 'bulk';
 
 /**
+ * Operator kill switch: `LOREKIT_RECORD_READS=off` (any case) stops every
+ * read-counter write. The counter UPDATEs are the steady disk-IO writer on the
+ * hosted project (migrations 00103/00124/00127), so this is the lever to pull
+ * when the database is IO-starved. Read per call, not at module load, so
+ * changing the edge-function secret applies to new isolates with no deploy.
+ * Counters simply stop moving while it is off.
+ */
+function readCountingOff(): boolean {
+  try {
+    return Deno.env.get('LOREKIT_RECORD_READS')?.trim().toLowerCase() === 'off';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Increment `read_count`/`last_read_at` and the day's `memory_read_daily` row
  * for every memory id a call actually returned — in ONE round trip regardless
  * of how many ids there are, because a bulk `list` returning 31 rows must not
  * turn into 31 statements on a hot path. No-ops (never queries) on an empty
- * array, since a call that matched nothing touched no memory.
+ * array, since a call that matched nothing touched no memory, and while
+ * `LOREKIT_RECORD_READS=off` (see `readCountingOff`).
  *
  * `client` (migration 00099) additionally bumps `memories.last_opened_at`
  * when `readKind === 'targeted'` and `client` is `'mcp'` or `'cli'` — an agent
@@ -63,7 +80,7 @@ export function recordMemoryReads(
   readKind: MemoryReadKind,
   client: UsageClient | null = null,
 ): void {
-  if (memoryIds.length === 0) return;
+  if (memoryIds.length === 0 || readCountingOff()) return;
 
   const { span: bg, flush } = span.detachedChild('lorekit.memory.record_reads', {
     'lorekit.read.kind': readKind,
