@@ -85,6 +85,13 @@ function fakeDb(calls: Array<{ fn: string; args: unknown }>, result: Promise<unk
   };
 }
 
+/** Layer one env var over the `Deno.env.get` stub that `beforeEach` installed. */
+function setEnv(name: string, value: string): void {
+  const env = (globalThis as unknown as { Deno: { env: { get: (k: string) => string | undefined } } }).Deno.env;
+  const prev = env.get;
+  env.get = (k) => (k === name ? value : prev(k));
+}
+
 describe('recordMemoryReads', () => {
   it('exports a CALL lorekit_record_memory_reads CLIENT span under a detached span of the request trace', async () => {
     const batch = new ExportBatch();
@@ -125,5 +132,31 @@ describe('recordMemoryReads', () => {
     expect(detachedChild).not.toHaveBeenCalled();
     expect(calls).toEqual([]);
     expect(posted).toEqual([]);
+  });
+
+  describe('LOREKIT_RECORD_READS kill switch', () => {
+    it.each(['off', ' OFF '])('makes no call, opens no span and does not throw when set to %j', async (value) => {
+      setEnv('LOREKIT_RECORD_READS', value);
+      const calls: Array<{ fn: string; args: unknown }> = [];
+      const detachedChild = vi.fn();
+
+      expect(() => recordMemoryReads(fakeDb(calls), { detachedChild }, ['m1', 'm2'], 'bulk')).not.toThrow();
+
+      await new Promise((r) => setTimeout(r, 10));
+      expect(calls).toEqual([]);
+      expect(detachedChild).not.toHaveBeenCalled();
+      expect(posted).toEqual([]);
+    });
+
+    it.each(['on', '', 'false'])('still records the reads when set to %j', async (value) => {
+      setEnv('LOREKIT_RECORD_READS', value);
+      const request = new Span('lorekit.memory.list', { traceId: TRACE_ID, spanId: 'f'.repeat(16), sampled: true }, new ExportBatch(), 1);
+      const calls: Array<{ fn: string; args: unknown }> = [];
+
+      recordMemoryReads(fakeDb(calls), request, ['m1'], 'bulk');
+
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0].fn).toBe('lorekit_record_memory_reads');
+    });
   });
 });
