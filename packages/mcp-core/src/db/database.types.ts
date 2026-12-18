@@ -1000,6 +1000,7 @@ export type Database = {
         }
         Returns: string
       }
+      lorekit_schedule_maintenance: { Args: never; Returns: string }
       lorekit_scope_bind: {
         Args: { p_org_id: string; p_scope: string }
         Returns: string
