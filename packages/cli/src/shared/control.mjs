@@ -498,6 +498,15 @@ export function resolveControl({
     userConfig['hooks.sessionStart.scopes'],
   );
 
+  // `cache` — keep a local copy of the hosted notes and fall back to it when
+  // LoreKit is unreachable (store/cached.mjs). A per-machine choice, so only the
+  // env and the user config decide: a committed repo config must not make every
+  // contributor store their hosted notes on disk. Default `off`.
+  const cacheMode =
+    normalizeUserPromptMode(env.LOREKIT_CACHE) ||
+    normalizeUserPromptMode(userConfig.cache) ||
+    'off';
+
   // `updates.notify` — repo layer wins over user layer, default `auto`.
   const updatesNotify =
     normalizeUpdateNotifyMode(repoConfig['updates.notify']) ||
@@ -551,6 +560,8 @@ export function resolveControl({
     hooksAdapter,
     hooksInstructions,
     updatesNotify,
+    cache: cacheMode === 'on',
+    home,
   };
 }
 

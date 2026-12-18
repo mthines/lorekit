@@ -92,6 +92,14 @@ Run the MCP server against plain markdown files on disk — no endpoint, no toke
 Set `LOREKIT_MODE=local` or add `{ "mode": "local" }` to `.lorekit.json` at the repo root.
 Lessons are stored in `~/.lorekit/` (global tier) and `<repo>/.lorekit/` (repo tier, commit or gitignore).
 
+### Outage fallback (remote mode)
+
+`LOREKIT_CACHE=on` (or `"cache": true` in `~/.lorekit/config.json`) makes `lorekit mcp` in remote mode keep a
+local copy of the notes in `~/.lorekit/cache/`. When the hosted store is unreachable (network error, timeout,
+5xx), reads answer from the copy with `stale: true`, writes are queued (`queued: true`) and replayed with
+`expected_version` once LoreKit answers again. The remote wins a conflict; the losing note is saved in
+`~/.lorekit/cache/<account>/conflicts/` and reported as `cache.conflicts`. Off by default.
+
 ## MCP endpoint
 
 ```

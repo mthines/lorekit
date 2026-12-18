@@ -212,6 +212,19 @@ That part is **opt-in per installation** and has no settings page yet: it needs 
 
 </TutorialStep>
 
+<TutorialStep number={8} title="(Optional) Keep working through an outage">
+
+Set `LOREKIT_CACHE=on` (or `"cache": true` in `~/.lorekit/config.json`) on the machine that runs `lorekit mcp`. Remote mode then keeps a copy of every note it reads or writes in `~/.lorekit/cache/`, one folder per account.
+
+- **Reads** go to LoreKit first. If it cannot answer (no network, a timeout, a 5xx), the cached copy answers instead and the reply carries `"stale": true` and `"source": "cache"`. A request the cache has nothing for still fails, so an empty answer never hides an outage.
+- **Writes** go to LoreKit first. If it cannot answer, the note is saved in the cache and queued (`"queued": true`).
+- **Resync** is automatic. After LoreKit answers again (within about 30 seconds), the next call replays the queue, each note with the version the cache last saw (`expected_version`; `0` for a new note).
+- **Conflicts** are settled the same way every time: LoreKit's copy wins. A queued note that lost is never deleted or merged. It is saved as a JSON file in `~/.lorekit/cache/<account>/conflicts/`, and the reply of the call that found it says `"cache": { "conflicts": 1 }`.
+
+The cache is off by default and only applies in remote mode. Only the environment variable and your own `~/.lorekit/config.json` turn it on; a `.lorekit.json` committed to a repo cannot, so nobody ends up with a copy of their notes on disk without choosing it. A new token starts a new cache, so replay anything queued (any call after LoreKit is back does it) before you rotate a key.
+
+</TutorialStep>
+
 <TutorialCallout>
 
 **Next steps:** share memories with your whole team by setting up an organization. See the [Team sharing tutorial](/docs/organization).
