@@ -13,13 +13,19 @@
 //            note is moved to `conflicts/` (never deleted, never merged) and the
 //            answer says so, so the assistant can tell the user.
 //
-// Opt-in (`LOREKIT_CACHE=on` / config `cache: "on"`), remote mode only. Zero
+// The outbox is one file per note (`outbox/<hash>.json`), so queueing a note
+// and replaying another never rewrite each other, in this process or a second
+// one sharing the folder. A note leaves the outbox only when the remote has
+// taken it or it was saved in `conflicts/`.
+//
+// Opt-in (`LOREKIT_CACHE=on` / config `cache: true`), remote mode only. Zero
 // dependencies, like the rest of the CLI.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createLocalStore } from './local.mjs';
 import { versionOf } from './entry-fields.mjs';
+import { FIELDS, mergeAttributes } from './format.mjs';
 
 // Two outages in a row open the breaker for this long, so a long-lived
 // `lorekit mcp` does not spend the remote's 10 s timeout on every call.
@@ -27,7 +33,7 @@ export const BREAKER_FAILURES = 2;
 export const BREAKER_MS = 30_000;
 
 // One cache per endpoint + token, so two accounts on one machine never see each
-// other's notes. A rotated token starts a fresh cache.
+// other's notes. A new token starts a fresh cache; the old folder is left as it is.
 export function cacheDirFor(home, endpoint, token) {
   const id = createHash('sha256').update(`${endpoint}\n${token}`).digest('hex').slice(0, 12);
   return path.join(home, 'cache', id);
@@ -42,37 +48,79 @@ export function isOutage(res) {
 
 const OFFLINE_NOTE = 'LoreKit is unreachable: saved on this computer, it syncs when LoreKit is back';
 
-// The cache's file format names the timestamps `created` / `updated`; the
-// remote's rows say `created_at` / `updated_at`. The derived read fields are
-// recomputed on read, so they are not stored.
+// What the cache file format keeps of a remote row: its own field list, with
+// the remote's `created_at` / `updated_at` under the file's `created` / `updated`.
+// Server-only columns and the derived read fields are left out.
+const KEPT = new Set([...FIELDS, 'value']);
 function toCacheEntry(row) {
-  const { created_at, updated_at, updatedAt, seenCount, ...rest } = row;
-  return { ...rest, created: row.created ?? created_at, updated: row.updated ?? updated_at };
+  const out = {};
+  for (const [k, v] of Object.entries(row)) if (KEPT.has(k) && v !== undefined) out[k] = v;
+  out.created = row.created ?? row.created_at;
+  out.updated = row.updated ?? row.updated_at;
+  return out;
 }
 
 const slug = (s) => String(s).replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').slice(0, 60) || 'note';
 const sameKey = (a, b) => a.scope === b.scope && a.key === b.key;
+const outboxName = (scope, key) => `${createHash('sha256').update(`${scope}\n${key}`).digest('hex').slice(0, 24)}.json`;
+
+// What a cached answer can honour. A request with any other argument (a key
+// prefix, a cursor, a `kind` filter) is not answered from a cache that would
+// silently ignore it.
+const LIST_ARGS = new Set(['scope', 'tags', 'tags_mode', 'limit']);
+const SEARCH_ARGS = new Set(['q', 'scopes', 'tags', 'limit', 'timeoutMs', 'paths', 'perGlobLimit', 'walkLimit']);
+const onlyArgs = (args, allowed) => Object.entries(args).every(([k, v]) => v == null || allowed.has(k));
 
 export function createCachedStore(remote, { dir, now = Date.now } = {}) {
   const cache = createLocalStore(path.join(dir, 'store'));
-  const outboxFile = path.join(dir, 'outbox.json');
+  const outboxDir = path.join(dir, 'outbox');
   const conflictsDir = path.join(dir, 'conflicts');
 
-  const readOutbox = () => {
+  // ── Outbox ────────────────────────────────────────────────────────────────
+  const outboxFile = (scope, key) => path.join(outboxDir, outboxName(scope, key));
+
+  function readOutbox() {
+    let names;
     try {
-      const box = JSON.parse(fs.readFileSync(outboxFile, 'utf8'));
-      return Array.isArray(box) ? box : [];
+      names = fs.readdirSync(outboxDir);
     } catch {
       return [];
     }
+    const items = [];
+    for (const n of names) {
+      if (!n.endsWith('.json')) continue;
+      try {
+        items.push(JSON.parse(fs.readFileSync(path.join(outboxDir, n), 'utf8')));
+      } catch { /* a half-written file is not a note */ }
+    }
+    return items.sort((a, b) => String(a.queued_at).localeCompare(String(b.queued_at)));
+  }
+  const getQueued = (scope, key) => {
+    try {
+      return JSON.parse(fs.readFileSync(outboxFile(scope, key), 'utf8'));
+    } catch {
+      return null;
+    }
   };
-  const writeOutbox = (box) => {
-    fs.mkdirSync(dir, { recursive: true });
-    const tmp = `${outboxFile}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(box, null, 2));
-    fs.renameSync(tmp, outboxFile);
-  };
-  const saveConflict = (item, res) => {
+  function putQueued(item) {
+    fs.mkdirSync(outboxDir, { recursive: true });
+    const file = outboxFile(item.scope, item.key);
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(item, null, 2));
+    fs.renameSync(tmp, file);
+  }
+  // Remove a queued note, but only the one the caller replayed: a note queued
+  // again meanwhile (a newer `queued_at`) stays.
+  function dropQueued(scope, key, queuedAt) {
+    const current = getQueued(scope, key);
+    if (!current || (queuedAt !== undefined && current.queued_at !== queuedAt)) return;
+    try {
+      fs.unlinkSync(outboxFile(scope, key));
+    } catch { /* already gone */ }
+  }
+  const isPending = (scope, key) => Boolean(getQueued(scope, key));
+
+  function saveConflict(item, res) {
     fs.mkdirSync(conflictsDir, { recursive: true });
     const file = path.join(conflictsDir, `${now()}-${slug(item.key)}.json`);
     fs.writeFileSync(file, JSON.stringify({
@@ -85,7 +133,7 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
       remote_version: res.error?.current_version ?? null,
       reason: res.error?.message ?? res.networkError ?? 'rejected',
     }, null, 2));
-  };
+  }
 
   // ── Outage breaker ────────────────────────────────────────────────────────
   let failures = 0;
@@ -105,8 +153,35 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
     return { res, offline: false };
   }
 
+  // ── Mirroring ─────────────────────────────────────────────────────────────
+  function mirror(entries) {
+    for (const row of entries || []) {
+      if (!row?.scope || !row?.key || isPending(row.scope, row.key)) continue; // an unsent offline write outranks it
+      cache.putEntry(toCacheEntry(row));
+    }
+  }
+
+  const forget = (scope, key) => {
+    if (!isPending(scope, key)) cache.delete({ scope, key, force: true });
+  };
+
+  // A complete listing of one scope tells us what is gone from the remote.
+  async function pruneScope(scope, entries) {
+    const live = new Set(entries.map((e) => e.key));
+    for (const e of (await cache.list({ scope })).entries) if (!live.has(e.key)) forget(scope, e.key);
+  }
+
+  const isWholeScope = (args, res) =>
+    args.scope && !res.hasMore && Object.entries(args).every(([k, v]) => k === 'scope' || v == null);
+
   // ── Resync ────────────────────────────────────────────────────────────────
   let flushing = false;
+
+  // The remote's current copy of a note we could not write, or null.
+  async function remoteCopy(item) {
+    const got = await remote.read({ scope: item.scope, key: item.key });
+    return got.ok ? got.entry : null;
+  }
 
   async function flush() {
     if (flushing) return null;
@@ -115,25 +190,34 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
     flushing = true;
     const summary = { synced: 0, conflicts: 0 };
     try {
-      let rest = [];
-      for (let i = 0; i < box.length; i++) {
-        const item = box[i];
+      for (const item of box) {
         const res = await remote.write({ ...item.args, expected_version: item.base_version });
         if (res.ok) {
           summary.synced++;
+          dropQueued(item.scope, item.key, item.queued_at);
           const entry = cache.getEntry({ scope: item.scope, key: item.key });
           if (entry && Number.isInteger(res.version)) cache.putEntry({ ...entry, version: res.version });
-        } else if (isOutage(res) || (res.httpStatus === 429 && res.code !== 'memory_cap')) {
-          rest = box.slice(i); // try again on the next successful call
-          break;
-        } else {
-          // Another version won, or the server refuses the note: keep ours on disk.
-          saveConflict(item, res);
-          summary.conflicts++;
-          await cache.delete({ scope: item.scope, key: item.key, force: true });
+          continue;
         }
+        // Nothing here is the note's fault: keep the queue and try on the next successful call.
+        if (isOutage(res) || res.unusable || res.httpStatus === 401 || res.httpStatus === 403
+          || (res.httpStatus === 429 && res.code !== 'memory_cap')) break;
+
+        // Another version won, or the server refuses the note. A twin write that
+        // already landed (the replay itself timed out earlier) is a success.
+        const theirs = await remoteCopy(item);
+        if (theirs && String(theirs.value ?? '') === String(item.args.value ?? '')) {
+          summary.synced++;
+          dropQueued(item.scope, item.key, item.queued_at);
+          cache.putEntry(toCacheEntry(theirs));
+          continue;
+        }
+        saveConflict(item, res);
+        summary.conflicts++;
+        dropQueued(item.scope, item.key, item.queued_at);
+        if (theirs) cache.putEntry(toCacheEntry(theirs));
+        else await cache.delete({ scope: item.scope, key: item.key, force: true });
       }
-      writeOutbox(rest);
     } finally {
       flushing = false;
     }
@@ -151,31 +235,6 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
       : res;
   }
 
-  // ── Mirroring ─────────────────────────────────────────────────────────────
-  const pending = () => readOutbox();
-  const isPending = (box, e) => box.some((i) => sameKey(i, e));
-
-  function mirror(entries) {
-    const box = pending();
-    for (const row of entries || []) {
-      if (!row?.scope || !row?.key || isPending(box, row)) continue; // an unsent offline write outranks it
-      cache.putEntry(toCacheEntry(row));
-    }
-  }
-
-  const forget = (scope, key) => {
-    if (!isPending(pending(), { scope, key })) cache.delete({ scope, key, force: true });
-  };
-
-  // A complete listing of one scope tells us what is gone from the remote.
-  async function pruneScope(scope, entries) {
-    const live = new Set(entries.map((e) => e.key));
-    for (const e of (await cache.list({ scope })).entries) if (!live.has(e.key)) forget(scope, e.key);
-  }
-
-  const isWholeScope = (args, res) =>
-    args.scope && !res.hasMore && Object.entries(args).every(([k, v]) => k === 'scope' || v == null);
-
   // ── Reads ─────────────────────────────────────────────────────────────────
   const unreachable = (res) => res ?? {
     ok: false,
@@ -183,7 +242,7 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
     networkError: 'offline',
   };
 
-  async function read(name, args, { mirrorOk, fromCache, hasAnswer }) {
+  async function read(name, args, { mirrorOk, fromCache, hasAnswer, cacheable = true }) {
     const { res, offline } = await viaRemote(() => remote[name](args));
     if (!offline) {
       if (res.ok) {
@@ -192,11 +251,17 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
       return res.ok ? withSync(res) : res;
     }
     let local = null;
-    try { local = await fromCache(); } catch { /* an unreadable cache is no cache */ }
+    try { local = cacheable ? await fromCache() : null; } catch { /* an unreadable cache is no cache */ }
     return local?.ok && hasAnswer(local) ? { ...local, stale: true, source: 'cache' } : unreachable(res);
   }
 
   const hasEntries = (r) => (r.entries || []).length > 0;
+
+  // After the remote took (or removed) a note, nothing queued for it is still true.
+  const settle = (scope, key) => {
+    dropQueued(scope, key);
+    cache.delete({ scope, key, force: true });
+  };
 
   const methods = {
     list: (args = {}) => read('list', args, {
@@ -204,12 +269,14 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
         mirror(res.entries);
         if (isWholeScope(args, res)) await pruneScope(args.scope, res.entries);
       },
+      cacheable: onlyArgs(args, LIST_ARGS),
       fromCache: () => cache.list(args),
       hasAnswer: hasEntries,
     }),
 
     search: (args = {}) => read('search', args, {
       mirrorOk: (res) => mirror(res.entries),
+      cacheable: onlyArgs(args, SEARCH_ARGS) && !args.cursor,
       fromCache: () => cache.search(args),
       hasAnswer: hasEntries,
     }),
@@ -223,12 +290,9 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
     readMany: (refs) => read('readMany', refs, {
       mirrorOk: (res) => {
         mirror(res.entries);
-        for (const ref of res.missing || []) {
-          const [scope, key] = String(ref).split('::').reduce(
-            (acc, part, i, all) => (i === all.length - 1 ? [all.slice(0, -1).join('::'), part] : acc), [],
-          );
-          if (scope && key) forget(scope, key);
-        }
+        // `missing` names refs as `scope::key`, and keys hold `::` too: match against what was asked.
+        const missing = new Set(res.missing || []);
+        for (const ref of refs || []) if (missing.has(`${ref.scope}::${ref.key}`)) forget(ref.scope, ref.key);
       },
       fromCache: () => cache.readMany(refs),
       hasAnswer: hasEntries,
@@ -238,12 +302,15 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
       const { res, offline } = await viaRemote(() => remote.write(args));
       if (!offline) {
         if (res.ok) {
+          // The remote has the newest word: an older queued copy of this note is moot.
+          dropQueued(args.scope, args.key);
           try {
             const prev = cache.getEntry({ scope: args.scope, key: args.key });
-            const sent = ['value', 'tags', 'source_agent', 'trigger', 'attributes', 'content_type']
-              .filter((f) => args[f] !== undefined);
             const next = { ...prev, scope: args.scope, key: args.key, updated: new Date().toISOString() };
-            for (const f of sent) next[f] = args[f];
+            for (const f of ['value', 'tags', 'source_agent', 'trigger', 'content_type']) {
+              if (args[f] !== undefined) next[f] = args[f];
+            }
+            if (args.attributes !== undefined) next.attributes = mergeAttributes(prev?.attributes, args.attributes);
             if (Number.isInteger(res.version)) next.version = res.version;
             cache.putEntry(next);
           } catch { /* the cache is best-effort */ }
@@ -253,18 +320,15 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
 
       // Offline: save it here and queue it. The version the cache last saw is
       // what the resync will insist on, so it can never overwrite a newer note.
-      const box = readOutbox();
-      const at = box.findIndex((i) => sameKey(i, args));
+      const queued = getQueued(args.scope, args.key);
       const cached = cache.getEntry({ scope: args.scope, key: args.key });
-      const base = at >= 0
-        ? box[at].base_version
+      const base = queued
+        ? queued.base_version
         : (Number.isInteger(args.expected_version) ? args.expected_version : (cached ? versionOf(cached) : 0));
       const saved = await cache.write(args);
       if (!saved.ok) return saved;
       const { expected_version: _ignored, ...queuedArgs } = args;
-      const item = { scope: args.scope, key: args.key, args: queuedArgs, base_version: base, queued_at: new Date().toISOString() };
-      if (at >= 0) box[at] = item; else box.push(item);
-      writeOutbox(box);
+      putQueued({ scope: args.scope, key: args.key, args: queuedArgs, base_version: base, queued_at: new Date().toISOString() });
       return {
         ok: true,
         entry: saved.entry,
@@ -283,6 +347,18 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
       };
     },
 
+    // A note removed on the remote must not come back from the cache, or be re-sent from the queue.
+    async delete(args = {}) {
+      const res = await remote.delete(args);
+      if (res.ok) settle(args.scope, args.key);
+      return res;
+    },
+    async archive(args = {}) {
+      const res = await remote.archive(args);
+      if (res.ok) settle(args.scope, args.key);
+      return res;
+    },
+
     // What an operator or a test can ask without reading files.
     cacheStatus: () => ({
       dir,
@@ -293,7 +369,7 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
     }),
   };
 
-  // Everything not overridden (orgs, quota, groom, delete, archive, `mode`, …) is the remote's own.
+  // Everything not overridden (orgs, quota, groom, restore, `mode`, …) is the remote's own.
   return new Proxy(remote, {
     get(target, prop) {
       if (Object.hasOwn(methods, prop)) return methods[prop];

@@ -1001,7 +1001,7 @@ Both files share this schema — all fields optional:
   "mode": "local",         // off | local | remote
   "store": ".lorekit",     // project-tier store path (relative to root, or absolute)
   "deny": ["remote"],      // forbid modes outright — deny always wins, union across layers
-  "cache": true,           // remote mode: keep a local copy of hosted notes; fall back to it in an outage (env LOREKIT_CACHE wins)
+  "cache": true,           // remote mode, ~/.lorekit/config.json only: keep a local copy of hosted notes; fall back to it in an outage (env LOREKIT_CACHE wins)
 
   // ── Connection (repo config only — no token, safe to commit) ───────────────
   "mcp.endpoint": "https://<ref>.supabase.co/functions/v1/mcp",
@@ -1282,7 +1282,7 @@ With `LOREKIT_CACHE=on` (or `"cache": true` in `~/.lorekit/config.json`), remote
 - When LoreKit answers again, the next call replays the queue with `expected_version` set to the version the copy last saw. The remote always wins a conflict; the losing note is saved under `conflicts/` and reported as `cache: { conflicts: n }`, never deleted or merged.
 - Two failed calls open a 30 second breaker, so an outage does not cost the 10 second timeout on every call.
 
-Off by default; remote mode only.
+Off by default; remote mode only. Only the env and `~/.lorekit/config.json` can turn it on, never a repo's `.lorekit.json`. A new token starts a new cache folder, so let queued notes sync before you rotate a key.
 
 ## Environment variables
 

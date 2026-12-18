@@ -248,3 +248,152 @@ test('the cache setting comes from the user config when the env is silent, and t
   assert.equal(resolveControl({ ...args, env: {} }).cache, true);
   assert.equal(resolveControl({ ...args, env: { LOREKIT_CACHE: 'off' } }).cache, false);
 });
+
+test('a note queued while a resync is running is not lost', async () => {
+  const { store, recover } = make();
+  let down = true;
+  let queueDuringFlush = null;
+  await withHosted((call) => {
+    if (down) return 'down';
+    if (call.method === 'POST' && call.body.key === 'first') {
+      // The first replay is in flight when a second offline-made note arrives.
+      queueDuringFlush = (async () => { down = true; await store.write({ scope: SCOPE, key: 'second', value: '2' }); down = false; })();
+      return { body: { version: 1 } };
+    }
+    if (call.method === 'POST') return { body: { version: 1 } };
+    return { body: { entries: [] } };
+  }, async () => {
+    await store.write({ scope: SCOPE, key: 'first', value: '1' });
+    down = false;
+    recover();
+    await store.list({ scope: SCOPE });
+    await queueDuringFlush;
+    assert.equal(store.cacheStatus().pending, 1, 'the second note is still queued');
+  });
+});
+
+test('a replay that already landed counts as synced, not as a conflict', async () => {
+  const { store, recover } = make();
+  let down = false;
+  await withHosted((call) => {
+    if (down) return 'down';
+    if (call.method === 'POST') return { status: 409, body: { error: 'version conflict', code: 'version_conflict', current_version: 2 } };
+    return { body: { entries: [row('n', 'same', 2)] } };
+  }, async () => {
+    await store.list({ scope: SCOPE });
+    down = true;
+    await store.write({ scope: SCOPE, key: 'n', value: 'same' });
+    down = false;
+    recover();
+    const out = await store.list({ scope: SCOPE });
+    assert.deepEqual(out.cache, { synced: 1, conflicts: 0 });
+    assert.equal(store.cacheStatus().conflicts, 0);
+  });
+});
+
+test('a sign-in failure keeps the queued note instead of filing it as a conflict', async () => {
+  const { store, recover } = make();
+  let phase = 'down';
+  await withHosted((call) => {
+    if (phase === 'down') return 'down';
+    if (call.method === 'POST') return { status: 401, body: { error: 'bad token' } };
+    return { body: { entries: [] } };
+  }, async () => {
+    await store.write({ scope: SCOPE, key: 'n', value: 'x' });
+    phase = 'up';
+    recover();
+    await store.list({ scope: SCOPE });
+    assert.equal(store.cacheStatus().pending, 1);
+    assert.equal(store.cacheStatus().conflicts, 0);
+  });
+});
+
+test('an online write drops an older queued copy of the same note, and keeps the new value cached', async () => {
+  const { store, recover } = make();
+  let down = true;
+  const writes = [];
+  await withHosted((call) => {
+    if (down) return 'down';
+    if (call.method === 'POST') { writes.push(call.body.value); return { body: { version: 2 } }; }
+    return { body: { entries: [] } };
+  }, async () => {
+    await store.write({ scope: SCOPE, key: 'n', value: 'offline' });
+    down = false;
+    recover();
+    // The remote takes this write first (before any resync call of its own).
+    const out = await store.write({ scope: SCOPE, key: 'n', value: 'online' });
+    assert.equal(out.cache, undefined, 'no resync ran, so nothing was replayed');
+    assert.deepEqual(writes, ['online'], 'the older queued copy is never replayed over it');
+    assert.equal(store.cacheStatus().pending, 0);
+    down = true;
+    assert.equal((await store.read({ scope: SCOPE, key: 'n' })).entry.value, 'online');
+  });
+});
+
+test('a deleted note does not come back from the cache or the queue', async () => {
+  const { store, recover } = make();
+  let down = false;
+  await withHosted((call) => {
+    if (down) return 'down';
+    if (call.method === 'DELETE') return { body: { ok: true } };
+    return { body: { entries: [row('n', 'v')] } };
+  }, async () => {
+    await store.read({ scope: SCOPE, key: 'n' });
+    const gone = await store.delete({ scope: SCOPE, key: 'n' });
+    assert.equal(gone.ok, true);
+    down = true;
+    assert.equal((await store.read({ scope: SCOPE, key: 'n' })).ok, false);
+  });
+  void recover;
+});
+
+test('a filtered or paged listing is not answered from a cache that would ignore the filter', async () => {
+  const { store } = make();
+  let down = false;
+  await withHosted(() => (down ? 'down' : { body: { entries: [row('a', '1'), row('b', '2')] } }), async () => {
+    await store.list({ scope: SCOPE });
+    down = true;
+    assert.equal((await store.list({ scope: SCOPE, key_prefix: 'zzz' })).ok, false);
+    assert.equal((await store.list({ scope: SCOPE, cursor: 'next' })).ok, false);
+    assert.equal((await store.list({ scope: SCOPE })).stale, true);
+  });
+});
+
+test('readMany forgets a deleted note whose key contains ::', async () => {
+  const { store } = make();
+  let phase = 'fill';
+  const key = 'ci-state::pr-review-7';
+  await withHosted((call) => {
+    if (phase === 'down') return 'down';
+    if (call.url.includes('/memories/read')) {
+      return phase === 'fill'
+        ? { body: { entries: [row(key, 'v')], missing: [] } }
+        : { body: { entries: [], missing: [`${SCOPE}::${key}`] } };
+    }
+    return { body: { entries: [] } };
+  }, async () => {
+    await store.readMany([{ scope: SCOPE, key }]);
+    phase = 'gone';
+    await store.readMany([{ scope: SCOPE, key }]);
+    phase = 'down';
+    assert.equal((await store.read({ scope: SCOPE, key })).ok, false);
+  });
+});
+
+test('only the fields the file format knows are cached, not server-side columns', async () => {
+  const { store, dir } = make();
+  await withHosted(() => ({ body: { entries: [{ ...row('a', '1'), org_id: 'secret-org', read_count: 9 }] } }), async () => {
+    await store.list({ scope: SCOPE });
+  });
+  const files = [];
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : files.push(path.join(d, e.name))));
+  walk(path.join(dir, 'store'));
+  const text = files.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+  assert.ok(text.includes('1'));
+  assert.ok(!text.includes('secret-org') && !text.includes('read_count'));
+});
+
+test('a repo config cannot turn the cache on, only the env or the user config', () => {
+  const connection = { endpoint: ENDPOINT, token: 'lk_rw_t', usable: true };
+  assert.equal(resolveControl({ connection, home: '/h', env: {}, repoConfig: { cache: true } }).cache, false);
+});
