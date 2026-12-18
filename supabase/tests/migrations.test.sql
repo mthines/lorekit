@@ -12766,6 +12766,51 @@ begin
 end;
 $$;
 
+-- ── 130. never-scanned indexes are gone, the used ones stay; maintenance scheduling is safe (00130) ──
+-- 00130 drops five indexes with `idx_scan = 0` for their whole life (four on
+-- `usage_events`, one trigram on `audit_log`). The indexes the per-user stats
+-- RPCs actually use must stay. `lorekit_schedule_maintenance()` must be safe
+-- with or without pg_cron, idempotent when it is there, and closed to anon.
+do $$
+declare
+  v_index text;
+  v_msg   text;
+begin
+  foreach v_index in array array[
+    'usage_events_user_client_idx', 'usage_events_tool_outcome_idx',
+    'usage_events_plan_outcome_idx', 'usage_events_user_kind_idx', 'audit_log_target_trgm_idx'
+  ] loop
+    assert not exists (select 1 from pg_indexes where schemaname = 'public' and indexname = v_index),
+      format('130 AC-1: %s must be dropped', v_index);
+  end loop;
+
+  foreach v_index in array array[
+    'usage_events_user_created_at_idx', 'usage_events_user_tool_created_idx',
+    'usage_events_user_scope_created_idx', 'audit_log_user_created_id_idx'
+  ] loop
+    assert exists (select 1 from pg_indexes where schemaname = 'public' and indexname = v_index),
+      format('130 AC-1: %s must stay (the stats RPCs use it)', v_index);
+  end loop;
+
+  v_msg := lorekit_schedule_maintenance();
+  assert v_msg is not null, '130 AC-2: lorekit_schedule_maintenance must report what it did';
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform lorekit_schedule_maintenance();  -- a second run upserts, it does not duplicate
+    assert (select count(*) from cron.job
+             where jobname in ('lorekit-purge-old-usage-events', 'lorekit-purge-rate-limit-counters')) = 2,
+      '130 AC-2: both purge jobs must be scheduled exactly once';
+  else
+    assert v_msg like 'pg_cron is not enabled%',
+      format('130 AC-2: without pg_cron it must say so and schedule nothing, got %s', v_msg);
+  end if;
+
+  assert not has_function_privilege('anon', 'lorekit_schedule_maintenance()', 'execute'),
+    '130 AC-3: anon must not execute lorekit_schedule_maintenance';
+  assert not has_function_privilege('authenticated', 'lorekit_schedule_maintenance()', 'execute'),
+    '130 AC-3: authenticated must not execute lorekit_schedule_maintenance';
+end;
+$$;
+
 rollback;
 
 \echo 'migrations.test.sql: all assertions passed'
