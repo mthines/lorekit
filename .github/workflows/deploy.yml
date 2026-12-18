@@ -1,5 +1,5 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# Deploy — preview-first promotion pipeline, runs on merge to main.
+# Deploy — runs on merge to main and promotes straight to production.
 #
 # Both the API (Supabase edge functions + migrations) AND the web dashboard
 # (Next.js on Vercel) are deployed here, in lockstep, so the frontend and backend
@@ -9,47 +9,40 @@
 # reaches production, and ci.yml deploys PR previews. The shared Vercel
 # build+deploy flow lives in .github/actions/vercel-preview-deploy.
 #
-#   deploy-preview (API) ────────┐
-#   deploy-web-preview (FE) ──────┤
-#   stage-web-production (FE build)┘─▶ e2e-web-staged (Playwright) ──────────┐
-#            └─▶ smoke-preview ─▶ deploy-production (API) ─▶ promote-web-production (FE)
+#   stage-web-production (FE build) ─▶ e2e-web-staged (Playwright) ──────────┐
+#            └─▶ deploy-production (API) ─▶ promote-web-production (FE) ◀─────┘
 #                                          └────────────────────────┴─▶ smoke-production (+ Playwright)
 #                                                                            ├─▶ rollback-production (functions)
 #                                                                            └─▶ rollback-web-production (Vercel)
 #   any job fails ─▶ notify-failure (Discord + Dash0)
 #
-# "preview" is the pre-production environment (a dedicated Supabase project);
-# production is only touched after preview is deployed and smoke-tested. The web
-# production build is PRE-BUILT and uploaded during the preview phase
-# (stage-web-production, `--skip-domain`) so the final flip (promote-web-production)
-# is a near-instant alias swap that runs right after the API's deploy-production —
-# the production DOMAIN is never assigned until preview is green and the production
-# environment gate is cleared.
+# There is NO pre-production Supabase project any more (the shared `preview`
+# project was deleted), so nothing here deploys to or smoke-tests a live
+# non-production backend. What stands in for it:
+#   • ci.yml's `integration` job applies every migration to a local Supabase,
+#     serves the real Edge Functions and runs the smoke scripts against them,
+#     BEFORE a PR can merge (the required check);
+#   • stage-web-production builds the production dashboard and e2e-web-staged
+#     tests it, before the API is touched;
+#   • smoke-production + the rollback jobs verify and, on failure, revert.
+# The web production build is PRE-BUILT and uploaded first (`--skip-domain`) so
+# the final flip (promote-web-production) is a near-instant alias swap that runs
+# right after the API's deploy-production — the production DOMAIN is never
+# assigned until the API is live and the production environment gate is cleared.
 #
 # Tests are NOT re-run here — the merged commit already passed the required PR
 # checks in ci.yml (unit + integration). Each job `needs:` the previous one, so a
 # red step is a hard gate — nothing downstream runs.
 #
-# Environments (Settings ▸ Environments) scope the secrets by target. Each needs:
-#   preview     → SUPABASE_PROJECT_REF, SUPABASE_DB_PASSWORD, LOREKIT_SMOKE_TOKEN
+# The `production` environment (Settings ▸ Environments) scopes the secrets:
 #   production  → SUPABASE_PROJECT_REF, SUPABASE_DB_PASSWORD, LOREKIT_SMOKE_TOKEN
-# Repo-level secret shared by both: SUPABASE_ACCESS_TOKEN (personal access token).
+# Repo-level secret: SUPABASE_ACCESS_TOKEN (personal access token).
 # Repo-level Vercel secrets (used by every web job): VERCEL_TOKEN, VERCEL_ORG_ID,
-# VERCEL_PROJECT_ID — the same three preview.yml already uses.
+# VERCEL_PROJECT_ID.
 # Optional repo-level variable: WEB_PROD_URL (the production dashboard origin the
 # production smoke curls; defaults to https://www.lorekit.io). It must be the
 # origin that serves pages without a redirect: the e2e page-health check only
 # counts same-origin responses.
-# Optional (preview only) — enables the orgs REST smoke suite in smoke-preview
-# (see its "Mint a user JWT" step); unset → that suite is announced-skipped and
-# the memories suite still runs. SUPABASE_ANON_KEY additionally points the
-# preview web build at the preview Supabase project (deploy-web-preview). The
-# write-heavy REST smoke runs against preview only, never production (see the
-# note in smoke-production for why):
-#   SUPABASE_ANON_KEY, LOREKIT_SMOKE_EMAIL, LOREKIT_SMOKE_PASSWORD.
-# smoke-preview (re)creates the fixed smoke user those secrets name before it mints
-# a JWT, with the preview environment's SUPABASE_SERVICE_ROLE_KEY, so it survives a
-# preview rebuild (see docs/deployment.md → "Seed the orgs-smoke user").
 # Optional repo-level secrets for the website e2e suite (packages/web-e2e,
 # docs/smoke-tests.md): LOREKIT_TESTING_USER_NAME + LOREKIT_TESTING_USER_PW sign
 # in a production test account for the signed-in pages (unset → those tests
@@ -149,184 +142,11 @@ jobs:
           WEB_DEPLOYED_TAG: ${{ env.WEB_DEPLOYED_TAG }}
         run: node scripts/ci/resolve-deploy-scope.mjs
 
-  # ── 1. Deploy to PREVIEW (migrations, then functions) ─────────────────────────
-  #    No test job here: the commit on main already passed the required PR checks
-  #    in ci.yml (unit + integration). Re-running them would just duplicate that
-  #    work. Protect main with those required checks so only verified commits ever
-  #    reach this pipeline. Gated on `changes.api` — a web-only or docs-only merge
-  #    skips the whole API preview→smoke→prod cycle.
-  deploy-preview:
-    name: Deploy → preview
-    runs-on: ubuntu-latest
-    needs: changes
-    if: needs.changes.outputs.api == 'true'
-    environment: preview
-    permissions:
-      contents: read
-    env:
-      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-      PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
-
-      - name: Install Supabase CLI
-        uses: supabase/setup-cli@v3
-        with:
-          # Pinned, not `latest`, for consistency with ci.yml (#578): CLI
-          # v2.116.0 changed the local stack's default privileges, tripping a
-          # security assertion under `supabase start`. This job talks to
-          # hosted Supabase, not the local stack, so that specific assertion
-          # doesn't apply here — pinned anyway to avoid unplanned CLI drift
-          # across all workflows until the v2.116.0 grant change is understood.
-          version: 2.115.0
-
-      - name: Verify preview environment secrets are set
-        run: |
-          missing=""
-          [ -z "$PROJECT_REF" ] && missing="$missing SUPABASE_PROJECT_REF"
-          [ -z "$SUPABASE_DB_PASSWORD" ] && missing="$missing SUPABASE_DB_PASSWORD"
-          if [ -n "$missing" ]; then
-            echo "::error::Missing secrets for the 'preview' environment:$missing. Add them under Settings ▸ Environments ▸ preview."
-            exit 1
-          fi
-
-      # `DEPLOYMENT_ENVIRONMENT` is what `_shared/otel.ts` reads to stamp
-      # `deployment.environment.name` on every edge span and metric. Set HERE,
-      # on every deploy, rather than by hand once: neither Supabase project has
-      # a `VERCEL_ENV` (that variable exists only in Vercel's build/runtime), so
-      # with the secret unset `resolveDeploymentEnv()` falls through to its
-      # `'local'` default — which is what BOTH projects reported, making preview
-      # and production edge traffic indistinguishable in Dash0. Re-asserting it
-      # per deploy also means a project restored from a snapshot, or one whose
-      # secrets were cleared, self-heals on the next promotion instead of
-      # silently going back to `local`.
-      #
-      # The value is `preview`, not `staging`: it matches the vocabulary the
-      # rest of the system already uses — this job's own GitHub environment, the
-      # web side's `VERCEL_ENV` mapping, and the bounded value list in
-      # docs/otel.md. A second spelling for the same environment would fragment
-      # every query that filters on it.
-      - name: Tag deploy in Dash0 (VCS + environment resource attributes)
-        run: |
-          supabase secrets set \
-            DEPLOYMENT_ENVIRONMENT="preview" \
-            VCS_REPOSITORY_URL_FULL="https://github.com/${{ github.repository }}" \
-            VCS_REF_HEAD_NAME="${{ github.ref_name }}" \
-            VCS_REF_HEAD_REVISION="${{ github.sha }}" \
-            VCS_REPOSITORY_NAME="${{ github.repository }}" \
-            --project-ref "$PROJECT_REF"
-
-      - name: Link the Supabase project
-        run: supabase link --project-ref "$PROJECT_REF"
-
-      - name: Set up Node.js (for the migration-drift classifier)
-        uses: actions/setup-node@v7.1.0
-        with:
-          node-version: 20
-
-      # `preview` is a SHARED Supabase project, and preview.yml ALSO pushes
-      # migrations to it — from an OPEN PR's head SHA, on a `/preview` comment.
-      # So its migration history can legitimately carry versions that do not
-      # exist on this ref yet, and `supabase db push` treats a remote that is
-      # merely AHEAD as fatal even when this ref has nothing left to apply.
-      # Classify the drift first and react proportionally; this step never
-      # repairs or mutates the remote's migration history.
-      - name: Classify migration drift against preview
-        id: drift
-        run: |
-          # Tolerate a non-zero exit here: the classifier decides, not the CLI.
-          # A listing it cannot parse yields `push` — the previous behaviour,
-          # error message included.
-          supabase migration list --linked > /tmp/migration-list.txt 2>&1 || true
-          cat /tmp/migration-list.txt
-          node scripts/migrations/check-remote-migration-drift.mjs < /tmp/migration-list.txt
-
-      - name: Push database migrations
-        if: steps.drift.outputs.action == 'push'
-        # --include-all applies a migration even when a LOWER-numbered file was
-        # merged after a higher-numbered one already reached this remote — which
-        # happens when parallel PRs pick colliding sequential prefixes (e.g.
-        # #260 shipped 00042, then #266 shipped 00041). Without it `db push`
-        # aborts with "migration files to be inserted before the last migration
-        # on remote". Migrations are still applied in on-disk numeric order; the
-        # PR-time guard (scripts/migrations/check-migration-order.mjs, the `migration-order`
-        # CI job) is what stops an out-of-order file from landing in the first
-        # place, so this flag only ever applies already-reviewed, CI-tested ones.
-        run: supabase db push --include-all
-
-      - name: Deploy edge functions (mcp + health)
-        # Retry up to 3 times with 10 s back-off to tolerate transient OOM
-        # crashes (exit 135 / SIGBUS) from the edge-runtime bundler container.
-        run: |
-          for attempt in 1 2 3; do
-            supabase functions deploy --no-verify-jwt --project-ref "$PROJECT_REF" && break
-            rc=$?
-            if [ $attempt -eq 3 ]; then
-              echo "::error::Edge function deploy failed after $attempt attempts (exit $rc)"
-              exit $rc
-            fi
-            echo "::warning::Edge function deploy failed (exit $rc), retrying in 10 s (attempt $attempt/3)..."
-            sleep 10
-          done
-
-  # ── 1b. Verify WEB build → PREVIEW (Vercel, BUILD-ONLY) ───────────────────────
-  #    Builds the dashboard against the PREVIEW Supabase project as a GATE — if
-  #    web changed, prove the FE still builds before we touch production — but
-  #    does NOT deploy (deploy: 'false'), so it spends ZERO Vercel deployment
-  #    quota. The deployment this used to create was pure waste: smoke-preview
-  #    tests the API only (it never hit the web URL — this job has no job-level
-  #    output), and production is promoted from the SEPARATE stage-web-production
-  #    build, never from this preview. Runs in parallel with deploy-preview — the
-  #    build needs no freshly-deployed functions to compile.
-  deploy-web-preview:
-    name: Verify web build → preview (Vercel, build-only)
-    runs-on: ubuntu-latest
-    needs: changes
-    if: needs.changes.outputs.web == 'true'
-    environment: preview
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
-
-      # Shared flow (see .github/actions/vercel-preview-deploy) in BUILD-ONLY mode
-      # (deploy: 'false' below): builds the FE against the PREVIEW Supabase project
-      # as a gate, creating no Vercel deployment. require-supabase-override warns
-      # if either preview secret is missing.
-      - name: Verify web build (preview, build-only)
-        id: deploy
-        uses: ./.github/actions/vercel-preview-deploy
-        with:
-          vercel-token: ${{ secrets.VERCEL_TOKEN }}
-          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
-          vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
-          supabase-project-ref: ${{ secrets.SUPABASE_PROJECT_REF }}
-          supabase-anon-key: ${{ secrets.SUPABASE_ANON_KEY }}
-          # Always overrides at the PREVIEW Supabase project — warn (not silently
-          # fall back to the pulled env) if either secret is missing.
-          require-supabase-override: 'true'
-          git-repo-owner: ${{ github.repository_owner }}
-          git-repo-slug: ${{ github.event.repository.name }}
-          git-commit-ref: ${{ github.ref_name }}
-          git-commit-sha: ${{ github.sha }}
-          # Build-only gate: prove the FE builds against the preview backend, but
-          # create NO Vercel deployment — this preview was never smoke-tested and
-          # production promotes the separate stage-web-production build.
-          deploy: 'false'
-
-      - name: Note build result
-        run: |
-          echo "### Web build (preview backend)" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Built the dashboard against the preview Supabase project as a gate (build-only — no Vercel deployment created)." >> "$GITHUB_STEP_SUMMARY"
-
   # ── 1c. STAGE web production build (Vercel, pre-built, no domain) ──────────────
   #    Builds the production dashboard bundle (against Vercel's PRODUCTION env, so
   #    it targets the production Supabase project) and uploads it as a
   #    production-target deployment WITHOUT applying the production domain
-  #    (--skip-domain). Doing the slow `next build` here, during the preview phase,
+  #    (--skip-domain). Doing the slow `next build` here, before the API deploy,
   #    makes the later flip (promote-web-production) a near-instant alias swap that
   #    lands together with the API's deploy-production. No `environment:` — this
   #    only STAGES (nothing serves on the domain yet), so it must not sit behind the
@@ -386,10 +206,10 @@ jobs:
         id: stage
         run: |
           # Create a PRODUCTION-target deployment but do NOT assign the production
-          # domain yet (--skip-domain). Uploads + builds here, in the preview phase;
+          # domain yet (--skip-domain). Uploads + builds here, before the API deploy;
           # the domain is applied only by promote-web-production, which is gated
           # behind deploy-production (API) + the production environment approval —
-          # so the production domain is never touched until preview is green.
+          # so the production domain is never touched until the API is live.
           out="$(vercel deploy --prebuilt --prod --skip-domain --token="$VERCEL_TOKEN")"
           echo "$out"
           URL="$(printf '%s\n' "$out" | grep -Eo 'https://[^[:space:]]+' | tail -1)"
@@ -500,262 +320,18 @@ jobs:
             packages/web-e2e/test-results
           retention-days: 14
 
-  # ── 2. Integration test against PREVIEW (the gate before prod) ────────────────
-  smoke-preview:
-    name: Smoke tests → preview
-    runs-on: ubuntu-latest
-    needs: [deploy-preview, deploy-web-preview]
-    # Runs when the API was deployed to preview (it smoke-tests the API). A skipped
-    # web job (web unchanged) is fine; a FAILED web-preview build halts the whole
-    # prod deploy — don't half-ship a merge that changed both.
-    if: always() && needs.deploy-preview.result == 'success' && needs.deploy-web-preview.result != 'failure'
-    environment: preview
-    permissions:
-      contents: read
-    env:
-      # Gate for the optional orgs REST smoke suite. The org endpoints require a
-      # Supabase USER JWT (lk_* tokens and the service-role key are rejected), so
-      # it runs only when a fixed smoke user is configured. Mapped from secrets
-      # here so a step `if:` can read it — a step `if:` cannot reference secrets
-      # via env of the same step. Unset → the suite self-skips (announced).
-      HAVE_ORG_SMOKE_CREDS: ${{ secrets.LOREKIT_SMOKE_EMAIL != '' && secrets.LOREKIT_SMOKE_PASSWORD != '' && secrets.SUPABASE_ANON_KEY != '' }}
-      # ── Smoke telemetry (job-wide, inherited by every step) ───────────────────
-      # Make the smoke run OBSERVABLE in Dash0 so a failure is diagnosable from
-      # the telemetry, not just the CI log. Three knobs, all read by the code
-      # the smokes already run:
-      #   • LOREKIT_TELEMETRY_TOKEN — turns ON CLI OTLP export (off by default in
-      #     a source checkout: the baked-in token is injected only at npm publish),
-      #     so `install` / `doctor --deep` emit their `cli` spans + metrics.
-      #   • DEPLOYMENT_ENVIRONMENT=test — stamps `deployment.environment.name=test`
-      #     on the CLI's own spans AND, via the `X-LoreKit-Deployment-Environment`
-      #     header the CLI/`restFetch` + the REST/MCP smoke specs forward, on the
-      #     edge (`api`) spans for every smoke request — so ALL synthetic smoke
-      #     telemetry (cli + api + mcp) filters apart from real traffic. The edge
-      #     honours only `test` (supabase/functions/_shared/otel.ts).
-      #   • LOREKIT_CORRELATION_ID — a per-run key on every REST call's
-      #     `usage_events.correlation_id`, so one run's calls are greppable.
-      LOREKIT_TELEMETRY_TOKEN: ${{ secrets.LOREKIT_TELEMETRY_TOKEN }}
-      DEPLOYMENT_ENVIRONMENT: test
-      LOREKIT_CORRELATION_ID: smoke-preview-${{ github.run_id }}-${{ github.run_attempt }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
-
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v6
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v7.1.0
-        with:
-          node-version: 20
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Run integration test against preview endpoint
-        # Retry once on a transient live-endpoint flake before failing the deploy.
-        # The suite self-cleans and re-mints keys per run, so a re-run is safe; a
-        # real regression still fails after the second attempt. (The specs' own
-        # teardown is also soft-bounded so a slow sweep never fails a green run.)
-        run: |
-          for attempt in 1 2; do
-            pnpm nx test smoke-tests -- smoke.integration && break
-            rc=$?
-            if [ "$attempt" -eq 2 ]; then
-              echo "::error::smoke.integration failed after $attempt attempts"
-              exit "$rc"
-            fi
-            echo "::warning::smoke.integration failed (attempt $attempt/2) — retrying in 10s (transient live-endpoint flake)..."
-            sleep 10
-          done
-        env:
-          LOREKIT_SMOKE_URL: https://${{ secrets.SUPABASE_PROJECT_REF }}.supabase.co/functions/v1/mcp
-          LOREKIT_SMOKE_TOKEN: ${{ secrets.LOREKIT_SMOKE_TOKEN }}
-
-      # BYOD (bring-your-own-database) round-trip against a self-hosted Supabase
-      # project running the same edge function in BYOD mode. Opt-in coverage:
-      #   • unset LOREKIT_BYOD_URL / LOREKIT_BYOD_TOKEN → the test self-skips.
-      #   • byod-smoke.integration.spec.ts not present yet → --passWithNoTests keeps
-      #     the step green (the spec lands with its own PR; this decouples merge
-      #     order so a mis-ordered merge can't red the deploy/rollback pipeline).
-      # Only a real BYOD assertion failure fails the step.
-      - name: Run BYOD integration test (all four scope types)
-        run: pnpm nx test smoke-tests -- byod-smoke.integration --passWithNoTests
-        env:
-          LOREKIT_BYOD_URL: ${{ secrets.LOREKIT_BYOD_URL }}
-          LOREKIT_BYOD_TOKEN: ${{ secrets.LOREKIT_BYOD_TOKEN }}
-
-      # Reproduce the real onboarding flow end-to-end against the live preview
-      # deploy: scaffold the skill + .mcp.json, then `doctor --deep` (skill found,
-      # token, endpoint, connectivity, and a self-cleaning write→read→delete
-      # round-trip). This is the holistic health gate — the single command that
-      # catches a placeholder endpoint, a bad token, an unreachable host, or a
-      # broken round-trip in one shot. The zero-dep CLI runs straight from source.
-      - name: Onboarding smoke — install, then doctor --deep (live round-trip)
-        run: |
-          node packages/cli/bin/lorekit.mjs install --project --no-hooks --yes \
-            --endpoint "$URL" --token "$TOKEN"
-          node packages/cli/bin/lorekit.mjs doctor --deep --endpoint "$URL" --token "$TOKEN"
-        env:
-          URL: https://${{ secrets.SUPABASE_PROJECT_REF }}.supabase.co/functions/v1/mcp
-          TOKEN: ${{ secrets.LOREKIT_SMOKE_TOKEN }}
-
-      # The two script-based smokes ci.yml's integration job runs (against a
-      # local Supabase), now replayed against the live preview deploy so the
-      # merge gate and the deploy gate assert the same transport + REST contracts.
-
-      # Robust local stdio transport (`lorekit mcp`): spawns the CLI's stdio
-      # server in remote-passthrough mode and drives initialize → tools/list →
-      # memory.list against the endpoint — proving the transport a `.mcp.json`
-      # points at launches and reaches the backend. Same script as ci.yml.
-      - name: Smoke — robust stdio transport handshakes against preview
-        run: node scripts/smoke/smoke-mcp-stdio.mjs "$URL" "$TOKEN"
-        env:
-          URL: https://${{ secrets.SUPABASE_PROJECT_REF }}.supabase.co/functions/v1/mcp
-          TOKEN: ${{ secrets.LOREKIT_SMOKE_TOKEN }}
-
-      # The hosted MCP tool surface, behaviourally: every op the catalog declares,
-      # driven against the deploy that just landed. Same script ci.yml runs against
-      # the local stack, so the merge gate and the deploy gate assert one contract.
-      #
-      # Preview only, and the script enforces that itself — it refuses the
-      # production ref without `--allow-production`, because it WRITES. It cleans
-      # up after itself (per-run scope + org slug, removed in a `finally`) and
-      # reports anything it could not remove; a soft-deleted org is expected
-      # residue, since no purge exists on either public surface.
-      #
-      # Conformance lane only. `--probe` holds defects that are open on purpose
-      # and would red the pipeline; run it by hand, or `--strict` to gate a fix.
-      - name: Smoke — hosted MCP tool surface against preview
-        run: node scripts/smoke/smoke-mcp-tools.mjs "$URL" "$TOKEN"
-        env:
-          URL: https://${{ secrets.SUPABASE_PROJECT_REF }}.supabase.co/functions/v1/mcp
-          TOKEN: ${{ secrets.LOREKIT_SMOKE_TOKEN }}
-
-      # Every `lorekit` command, through the real binary, against the deploy that
-      # just landed (packages/cli/test/smoke, remote lane). The PR gate already ran
-      # the same cases offline; this proves them against a real backend. It
-      # writes only under its own `project::cli-smoke-<run>` scope and hard-deletes
-      # what it wrote, and refuses production by itself — preview only, like the
-      # MCP surface smoke above. Retried once: the run is self-contained, so a
-      # re-run after a transient flake is safe and a real regression still fails.
-      - name: Smoke — every CLI command against preview
-        run: |
-          for attempt in 1 2; do
-            node packages/cli/test/smoke/run.mjs --remote "$URL" "$TOKEN" && break
-            rc=$?
-            if [ "$attempt" -eq 2 ]; then
-              echo "::error::CLI smoke failed after $attempt attempts"
-              exit "$rc"
-            fi
-            echo "::warning::CLI smoke failed (attempt $attempt/2) — retrying in 10s (transient live-endpoint flake)..."
-            sleep 10
-          done
-        env:
-          URL: https://${{ secrets.SUPABASE_PROJECT_REF }}.supabase.co/functions/v1/mcp
-          TOKEN: ${{ secrets.LOREKIT_SMOKE_TOKEN }}
-
-      # The fixed smoke user lives in the preview project's auth schema, which
-      # rebuild-preview.yml wipes. Re-create it before the mint so the orgs suite
-      # heals on its own: seed-smoke-user.mjs signs in first and touches the Auth
-      # admin API only when that fails (user missing, or its password drifted).
-      # The service-role key is scoped to this ONE step and comes from the
-      # `preview` environment, so it can only ever reach the preview project.
-      # Best-effort like the mint: a failure leaves the orgs suite skipped.
-      - name: Ensure the fixed smoke user exists on preview
-        if: env.HAVE_ORG_SMOKE_CREDS == 'true'
-        env:
-          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          LOREKIT_SMOKE_EMAIL: ${{ secrets.LOREKIT_SMOKE_EMAIL }}
-          LOREKIT_SMOKE_PASSWORD: ${{ secrets.LOREKIT_SMOKE_PASSWORD }}
-        run: |
-          if [ "$PROJECT_REF" = "pqokxlhvnosogizsjztg" ]; then
-            echo "::error::SUPABASE_PROJECT_REF is the production project — refusing to seed the smoke user there."
-            exit 1
-          fi
-          if [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
-            echo "::warning::SUPABASE_SERVICE_ROLE_KEY is not set on the preview environment — cannot (re)create the fixed smoke user."
-            exit 0
-          fi
-          SUPABASE_URL="https://$PROJECT_REF.supabase.co" node scripts/smoke/seed-smoke-user.mjs \
-            || echo "::warning::Could not seed the fixed smoke user on preview — the orgs REST suite will be skipped."
-
-      # Mint a user JWT so smoke-rest can include the orgs suite. Fixed-user mode
-      # (LOREKIT_SMOKE_EMAIL/PASSWORD), the user the step above ensures — unlike
-      # CI's ephemeral mode against a throwaway local stack. Runs only when
-      # the optional credentials are configured; otherwise the orgs suite is left
-      # out and announced by smoke-rest, never a green suite that tested nothing.
-      #
-      # BEST-EFFORT: the orgs suite is opt-in, so a mint failure must NOT fail the
-      # deploy. mint-smoke-jwt.mjs exits non-zero when the fixed smoke user can't
-      # sign in (unseeded/unconfirmed user, wrong password, or email+password
-      # sign-in disabled on the project) — do not let that red the pipeline and
-      # block promotion to production. On failure we warn loudly and leave the
-      # `jwt` output empty, so smoke-rest runs the memories suite only and
-      # announces the orgs skip. The step above (re)creates the user, so a
-      # failure here means that seed failed too — read its warning.
-      # (`if <cmd>` suspends `set -e` for the mint, so a failure lands in `else`.)
-      - name: Mint a user JWT for the orgs REST smoke (optional)
-        id: smokejwt
-        if: env.HAVE_ORG_SMOKE_CREDS == 'true'
-        env:
-          LOREKIT_REST_BASE_URL: https://${{ secrets.SUPABASE_PROJECT_REF }}.supabase.co/functions/v1
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          LOREKIT_SMOKE_EMAIL: ${{ secrets.LOREKIT_SMOKE_EMAIL }}
-          LOREKIT_SMOKE_PASSWORD: ${{ secrets.LOREKIT_SMOKE_PASSWORD }}
-        run: |
-          if JWT="$(node scripts/smoke/mint-smoke-jwt.mjs)"; then
-            echo "::add-mask::$JWT"
-            echo "jwt=$JWT" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::Could not mint a smoke JWT — the orgs REST suite is skipped this run. See the 'Ensure the fixed smoke user exists' step above."
-          fi
-
-      # REST Edge Functions end-to-end against the live preview stack — the
-      # `memories` suite always (gated by LOREKIT_SMOKE_TOKEN), the `orgs` suite
-      # only when the JWT above was minted. Same script as ci.yml; the specs
-      # self-clean with timestamped keys, so this is safe against a live project.
-      - name: Smoke — REST API (memories + orgs) against preview
-        env:
-          LOREKIT_REST_BASE_URL: https://${{ secrets.SUPABASE_PROJECT_REF }}.supabase.co/functions/v1
-          LOREKIT_SMOKE_TOKEN: ${{ secrets.LOREKIT_SMOKE_TOKEN }}
-          LOREKIT_SMOKE_JWT: ${{ steps.smokejwt.outputs.jwt }}
-        # Retry once on a transient live-endpoint flake. The specs self-clean with
-        # per-run timestamped keys, so a re-run is safe; a real failure still fails
-        # after the second attempt.
-        run: |
-          for attempt in 1 2; do
-            node scripts/smoke/smoke-rest.mjs && break
-            rc=$?
-            if [ "$attempt" -eq 2 ]; then
-              echo "::error::REST smoke failed after $attempt attempts"
-              exit "$rc"
-            fi
-            echo "::warning::REST smoke failed (attempt $attempt/2) — retrying in 10s (transient live-endpoint flake)..."
-            sleep 10
-          done
-
-      - name: Smoke cleanup — sweep orphaned artefacts from preview
-        if: always()
-        env:
-          LOREKIT_REST_BASE_URL: https://${{ secrets.SUPABASE_PROJECT_REF }}.supabase.co/functions/v1
-          LOREKIT_SMOKE_TOKEN: ${{ secrets.LOREKIT_SMOKE_TOKEN }}
-          LOREKIT_SMOKE_JWT: ${{ steps.smokejwt.outputs.jwt }}
-        run: node scripts/smoke/smoke-cleanup.mjs --min-age-minutes 30
-
-  # ── 3. Deploy to PRODUCTION (only reached if preview is green) ────────────────
+  # ── 3. Deploy to PRODUCTION (API: migrations, then functions) ─────────────────
   deploy-production:
     name: Deploy → production
     runs-on: ubuntu-latest
-    needs: smoke-preview
+    needs: [changes, stage-web-production]
     # `always()` is load-bearing. Without an `if:`, GitHub applies an implicit
     # `success()`, which also checks TRANSITIVE needs — so the skipped
-    # `deploy-web-preview` on an API-only merge silently skipped this job even
-    # though `smoke-preview` passed, and API-only merges never reached production.
-    if: always() && needs.smoke-preview.result == 'success'
+    # `stage-web-production` on an API-only merge would silently skip this job and
+    # API-only merges would never reach production. Run only when the API changed,
+    # and never past a FAILED (or cancelled) web build: don't half-ship a merge
+    # that changed both halves.
+    if: always() && needs.changes.result == 'success' && needs.changes.outputs.api == 'true' && needs.stage-web-production.result != 'failure' && needs.stage-web-production.result != 'cancelled'
     environment: production
     permissions:
       # `write` for this job's own deployed-SHA marker, nothing else.
@@ -789,8 +365,9 @@ jobs:
             exit 1
           fi
 
-      # See the preview job's twin of this step for why `DEPLOYMENT_ENVIRONMENT`
-      # is set on every deploy rather than once by hand. This is the production
+      # `DEPLOYMENT_ENVIRONMENT` is what `_shared/otel.ts` reads to stamp
+      # `deployment.environment.name` on every edge span. Set on every deploy rather
+      # than once by hand, so a project restored from a snapshot self-heals. This is the production
       # Supabase project, so it pins `production`.
       - name: Tag deploy in Dash0 (VCS + environment resource attributes)
         run: |
@@ -877,7 +454,7 @@ jobs:
     # did not change (nothing to wait for) or the API's prod deploy succeeded (so
     # the API is live before the FE fronts it). `changes.outputs.api` disambiguates
     # deploy-production's 'skipped' (API unchanged, fine) from a real upstream stop
-    # (API changed but its deploy failed / smoke-preview failed → not 'success').
+    # (API changed but its deploy failed → not 'success').
     if: always() && needs.stage-web-production.result == 'success' && needs.e2e-web-staged.result == 'success' && (needs.changes.outputs.api == 'false' || needs.deploy-production.result == 'success')
     environment: production
     permissions:
@@ -1011,8 +588,9 @@ jobs:
     permissions:
       contents: read
     env:
-      # Smoke telemetry — same three knobs as smoke-preview (see the comment
-      # there). DEPLOYMENT_ENVIRONMENT=test stamps ALL of this run's smoke spans
+      # Smoke telemetry — three knobs read by the code the smokes already run.
+      # LOREKIT_TELEMETRY_TOKEN turns ON CLI OTLP export, LOREKIT_CORRELATION_ID
+      # keys one run's REST calls. DEPLOYMENT_ENVIRONMENT=test stamps ALL of this run's smoke spans
       # (cli + api + mcp) with `deployment.environment.name=test` so they filter
       # apart from real PRODUCTION traffic, even though they run against the
       # production deployment; the edge honours only the synthetic `test` value.
@@ -1136,7 +714,7 @@ jobs:
           retention-days: 14
 
       # Full authenticated onboarding + round-trip against the live production
-      # deploy, mirroring smoke-preview: scaffold skill + config, then
+      # deploy, scaffold skill + config, then
       # `doctor --deep` (self-cleaning write→read→delete). Stronger than the
       # curl checks above — it proves the production write path, not just reachability.
       - name: Onboarding smoke — install, then doctor --deep (live round-trip)
@@ -1174,7 +752,7 @@ jobs:
 
       # NOTE: the write-heavy smokes (scripts/smoke/smoke-rest.mjs and
       # scripts/smoke/smoke-mcp-tools.mjs) are deliberately NOT run here — they run in
-      # smoke-preview only. The MCP tool-surface one enforces this in the script
+      # nowhere in this pipeline (ci.yml runs them against a local Supabase). The MCP tool-surface one enforces this in the script
       # itself: it exits non-zero on the production ref unless
       # `--allow-production` is passed, so adding it here fails loudly rather
       # than quietly writing to the live tenant. Do NOT "restore parity" by
@@ -1184,10 +762,10 @@ jobs:
       #     the live tenant (the orgs sub-suite adds org.create/member.* on top).
       #   • A flaky live vitest run would then trip rollback-production, auto-
       #     redeploying the previous commit's functions on a test hiccup.
-      #   • It is redundant here: smoke-preview already exercised the full REST
-      #     contract against the IDENTICAL promoted function bundle on the staging
-      #     project before this job runs, and the self-cleaning `doctor --deep`
-      #     round-trip above already verifies the production write path.
+      #   • It is redundant here: ci.yml's `integration` job already exercised the
+      #     full REST contract against the same function code on a local stack
+      #     before merge, and the self-cleaning `doctor --deep` round-trip above
+      #     already verifies the production write path.
 
       - name: Smoke residue check — report anything left in production
         if: always()
@@ -1203,7 +781,7 @@ jobs:
   #    reverted here. Gated on ANY production-phase failure — the API deploy, the
   #    web promote, or the shared smoke gate — so the API is reverted whenever the
   #    frontend is (rollback-web-production), keeping FE and API in lockstep. A
-  #    failure earlier in the pipeline (preview) skips deploy-production, so none of
+  #    failure earlier in the pipeline (the web build) skips deploy-production, so none of
   #    these report 'failure' and this rollback does NOT run — prod is never touched
   #    unless a prod deploy was actually attempted.
   rollback-production:
@@ -1440,7 +1018,7 @@ jobs:
   notify-failure:
     name: Notify on failure (Discord + Dash0)
     runs-on: ubuntu-latest
-    needs: [changes, deploy-preview, deploy-web-preview, stage-web-production, e2e-web-staged, smoke-preview, deploy-production, promote-web-production, smoke-production, rollback-production, rollback-web-production]
+    needs: [changes, stage-web-production, e2e-web-staged, deploy-production, promote-web-production, smoke-production, rollback-production, rollback-web-production]
     if: always() && contains(needs.*.result, 'failure')
     permissions:
       contents: read # checkout, so the local composite action is available
@@ -1452,11 +1030,8 @@ jobs:
         id: stage
         env:
           RESULT_CHANGES: ${{ needs.changes.result }}
-          RESULT_DEPLOY_PREVIEW: ${{ needs.deploy-preview.result }}
-          RESULT_DEPLOY_WEB_PREVIEW: ${{ needs.deploy-web-preview.result }}
           RESULT_STAGE_WEB_PRODUCTION: ${{ needs.stage-web-production.result }}
           RESULT_E2E_WEB_STAGED: ${{ needs.e2e-web-staged.result }}
-          RESULT_SMOKE_PREVIEW: ${{ needs.smoke-preview.result }}
           RESULT_DEPLOY_PRODUCTION: ${{ needs.deploy-production.result }}
           RESULT_PROMOTE_WEB_PRODUCTION: ${{ needs.promote-web-production.result }}
           RESULT_SMOKE_PRODUCTION: ${{ needs.smoke-production.result }}
@@ -1467,11 +1042,8 @@ jobs:
           # rollback failing is a symptom of a prod-job failure listed before it).
           failed="an unknown stage"
           if   [ "$RESULT_CHANGES"                = "failure" ]; then failed="detect changes"
-          elif [ "$RESULT_DEPLOY_PREVIEW"         = "failure" ]; then failed="deploy → preview"
-          elif [ "$RESULT_DEPLOY_WEB_PREVIEW"     = "failure" ]; then failed="web deploy → preview"
           elif [ "$RESULT_STAGE_WEB_PRODUCTION"   = "failure" ]; then failed="web build (production staging)"
           elif [ "$RESULT_E2E_WEB_STAGED"         = "failure" ]; then failed="web e2e → staged production build"
-          elif [ "$RESULT_SMOKE_PREVIEW"          = "failure" ]; then failed="smoke tests → preview"
           elif [ "$RESULT_DEPLOY_PRODUCTION"      = "failure" ]; then failed="deploy → production"
           elif [ "$RESULT_PROMOTE_WEB_PRODUCTION" = "failure" ]; then failed="web promote → production"
           elif [ "$RESULT_SMOKE_PRODUCTION"       = "failure" ]; then failed="smoke test → production"

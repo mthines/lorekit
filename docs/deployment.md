@@ -12,7 +12,7 @@ LoreKit has three deployable pieces. Each has its own deployment path.
 
 **In normal operation you do not run these by hand.** Merging to `main` triggers
 the [automated CI/CD pipeline](#automated-deployment-cicd), which promotes
-migrations, Edge Functions **and the Vercel web dashboard** **preview →
+migrations, Edge Functions **and the Vercel web dashboard** **straight to
 production** with smoke gates and automatic rollback of both the functions and
 the web deployment. The manual commands below are for first-time project setup
 and local operations.
@@ -46,23 +46,14 @@ and local operations.
 > satisfies the CORS allowlist (`isVercelPreviewOrigin`); if aliasing isn't
 > permitted on the plan, the comment degrades to the per-commit link alone.
 >
-> The three preview jobs (`ci.yml` `web-preview`, `deploy.yml`
-> `deploy-web-preview`, `preview.yml` `deploy-web`) share one implementation:
+> The dashboard preview (`ci.yml` `web-preview`, via `web-preview-deploy.yml`) uses one implementation:
 > the composite action **`.github/actions/vercel-preview-deploy`** (pull → build
 > on the runner → deploy prebuilt → return the URL; callers supply only the env
 > to pin and the git ref to attribute). It is a **local** action, so it must
 > exist at the checked-out ref: `ci.yml`/`deploy.yml` always have it (they check
-> out the PR merge ref / `main`), but a `/preview` on a branch that predates this
+> out the PR merge ref / `main`), but a `/web-preview` on a branch that predates this
 > action will fail to resolve it until that branch merges `main`.
 >
-> **`deploy.yml`'s `deploy-web-preview` runs the composite in BUILD-ONLY mode**
-> (`deploy: 'false'`): it builds the FE against the preview Supabase project as a
-> gate but creates **no** deployment. That deployment was pure quota waste —
-> `smoke-preview` tests the API only (it never fetched the web URL) and
-> production is promoted from the separate `stage-web-production` build, so
-> nothing consumed the preview. The build still fails the pipeline if the FE
-> can't compile.
-
 ---
 
 ## Automated deployment (CI/CD)
@@ -87,13 +78,7 @@ this guarantee holds.
 
 The `integration` job asserts the whole stack wires up locally: migrations
 apply, the Edge Functions boot and serve, and an authenticated MCP `tools/list`
-returns 200. The full write/read/list/search/delete round-trip (the
-`smoke.integration` spec) runs in `smoke-preview` against the real preview
-project — it is intentionally not run locally, because the local edge runtime
-bundles an older PostgREST that can't resolve the `UNIQUE NULLS NOT DISTINCT`
-upsert arbiter for service-role writes (`user_id` null). Real writes use a
-non-null `user_id` (an `lk_rw_` token or a JWT), which `mcp-core`'s unit tests
-cover here and `smoke-preview` exercises end-to-end against current PostgREST.
+returns 200. The write-heavy REST and MCP smoke scripts (`scripts/smoke/`) also run in this job against the local stack, so they gate the merge. There is no hosted pre-production project to run them against any more; production gets only the self-cleaning `doctor --deep` round-trip after a deploy.
 
 #### Only runs when relevant
 
@@ -119,7 +104,7 @@ reusable workflow. `ci.yml`'s `web-preview` job calls it with `force: false`;
 `/web-preview` calls it with `force: true`. Both produce the same deployment and
 the same comment — only the decision to deploy differs. The build itself is the
 `.github/actions/vercel-preview-deploy` composite action, shared with
-`deploy.yml` and `preview.yml`.
+`deploy.yml`.
 
 #### The sticky comment is Vercel-shaped on purpose
 
@@ -250,36 +235,33 @@ Each job `needs:` the previous one, so a red step is a hard gate — nothing
 downstream runs:
 
 ```
-deploy-preview          db push + functions deploy → PREVIEW project
-deploy-web-preview      Vercel build (preview Supabase) + preview deploy
 stage-web-production    Vercel build --prod, upload prebuilt, --skip-domain (no flip yet)
-  └─▶ smoke-preview     smoke.integration spec against PREVIEW
-        └─▶ deploy-production      db push + functions deploy → PRODUCTION project
-              └─▶ promote-web-production   Vercel alias swap → PRODUCTION domain
-                    └─▶ smoke-production    health + MCP tools/list + web dashboard 200
-                          ├─▶ rollback-production       functions → previous commit (on failure)
-                          └─▶ rollback-web-production   Vercel → previous deployment (on failure)
+  ├─▶ e2e-web-staged    Playwright against the staged production build
+  └─▶ deploy-production      db push + functions deploy → PRODUCTION project
+        └─▶ promote-web-production   Vercel alias swap → PRODUCTION domain
+              └─▶ smoke-production    health + MCP tools/list + web dashboard 200
+                    ├─▶ rollback-production       functions → previous commit (on failure)
+                    └─▶ rollback-web-production   Vercel → previous deployment (on failure)
 
 any job fails ─▶ notify-failure   Discord webhook (see below)
 ```
 
-Production is never touched until preview has been deployed and smoke-tested.
+There is no pre-production Supabase project. The merge gate is `ci.yml`'s
+`integration` job (every migration applied to a local Supabase, the real Edge
+Functions served and smoke-tested), the staged web build's e2e, and, after the
+deploy, `smoke-production` with automatic rollback. A previous shared `preview`
+project was deleted; migrations and functions now go to production directly.
 
 #### Which halves run (change detection + manual override)
 
-A `changes` job diffs the merge and gates the two halves independently: the API
-chain (`deploy-preview` → `smoke-preview` → `deploy-production`) runs only when
-API paths changed, and the web chain (`deploy-web-preview` / `stage-web-production`
-→ `promote-web-production`) only when web paths changed. A docs-only merge deploys
+A `changes` job diffs the merge and gates the two halves independently: the API chain (`deploy-production`) runs only when API paths changed, and the web chain (`stage-web-production` → `promote-web-production`) only when web paths changed. A docs-only merge deploys
 neither. `packages/schemas/`, the workspace files, and `deploy.yml` itself map to
 **both**.
 
 Every job downstream of a path-gated job carries an explicit
 `if: always() && …` on its real predecessors. A job with **no** `if:` gets
 GitHub's implicit `success()`, which also fails when any *transitive* dependency
-was skipped: `deploy-production` once had none, so on every API-only merge the
-skipped `deploy-web-preview` (two hops up, via `smoke-preview`) skipped the
-production deploy while the run still reported success. Don't drop those guards.
+was skipped: `deploy-production` once had none, so on every API-only merge a skipped upstream job skipped the production deploy while the run still reported success. Don't drop those guards.
 
 A **manual run** can override the detection. From **Actions ▸ Deploy ▸ Run
 workflow** (or `gh workflow run deploy.yml`), pick a `deploy_target`:
@@ -293,20 +275,19 @@ workflow** (or `gh workflow run deploy.yml`), pick a `deploy_target`:
 
 This is the way to redeploy an unchanged half — e.g. re-ship the dashboard after a
 Vercel env-var change, or re-apply functions — without an empty no-op commit. The
-override only decides **which** halves run; each still goes through the full
-preview → smoke → production promotion with its own gates and rollback.
+override only decides **which** halves run; each still goes through the full production promotion with its own gates and rollback.
 
 ### FE ↔ API deploy in lockstep (no availability skew)
 
 The whole point of moving the web deploy into `deploy.yml` is that the frontend
 and backend flip to production **together**. Previously Vercel's Git integration
 deployed the dashboard the moment `main` was pushed, while the API went through
-the preview→smoke→prod pipeline (minutes) — so there was always a window where
+the deploy pipeline (minutes) — so there was always a window where
 the FE and API were on different versions.
 
 Now:
 
-- **The production web bundle is pre-built during the preview phase**
+- **The production web bundle is pre-built before the API deploys**
   (`stage-web-production`): `vercel build --prod` then `vercel deploy --prebuilt
   --prod --skip-domain`, which uploads a production-target deployment **without**
   assigning the production domain. The slow `next build` happens before the flip.
@@ -314,11 +295,8 @@ Now:
   which is near-instant. It `needs: deploy-production`, so the API is live in
   production **before** the new FE is served — a client should never front an
   older backend. The two go live within seconds of each other.
-- **The FE build points at the right Supabase per phase.** `deploy-web-preview`
-  overrides `NEXT_PUBLIC_SUPABASE_*` to the **preview** project (set
-  `SUPABASE_ANON_KEY` in the `preview` environment for this to take effect), so
-  smoke exercises the FE against the same API bundle preview just shipped;
-  `stage-web-production` uses Vercel's **production** env untouched.
+- **The FE build uses Vercel's production env untouched.** `stage-web-production`
+  targets the production Supabase project.
 - **Rollback reverts both.** Any production-phase failure (the API deploy, the
   web promote, or the shared production smoke — which now also curls the
   dashboard) trips **both** `rollback-production` (functions → previous commit)
@@ -327,8 +305,7 @@ Now:
   in `deploy-production` itself before the web is promoted: the web was never
   touched, so only the functions revert.
 
-The web jobs authenticate to Vercel with the same three repo-level secrets
-`preview.yml` already uses — `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`
+The web jobs authenticate to Vercel with the same three repo-level secrets `web-preview-deploy.yml` uses — `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`
 — and the production smoke curls `${{ vars.WEB_PROD_URL }}` (an optional
 repo-level variable, defaulting to `https://lorekit.io`).
 
@@ -572,137 +549,11 @@ Until 2 **and** one of the two routes in 3 hold, no deployment ID reaches the
 build, `deploymentId` resolves to `undefined`, and behaviour is unchanged.
 Step 1 is inert on its own.
 
-### Migration drift on the shared preview project
+### Retired: the shared preview Supabase project
 
-`preview` is a **shared** Supabase project, and two workflows push migrations to
-it: `deploy.yml` on every merge to `main`, and `preview.yml` on a `/preview`
-comment — from an **open PR's head SHA**. So the preview project's migration
-history can legitimately carry versions that do not exist on `main` yet.
+`deploy.yml` used to push to a shared `preview` Supabase project and smoke-test it before production. Two more workflows used the same project: `preview.yml` (the `/preview` comment) and `rebuild-preview.yml` (the weekly reset). The project was deleted, so all three were removed. Nothing in the pipeline targets a non-production Supabase project now.
 
-`supabase db push` treats a remote that is merely *ahead* as fatal:
-
-```
-Remote migration versions not found in local migrations directory.
-supabase migration repair --status reverted 00049 00050 00051
-```
-
-…even when `main` has nothing left to apply. That is not a hypothetical: a
-`/preview` run on PR #311 applied `00049`–`00051` to the shared project and
-every subsequent deploy of `main` failed on this check, with zero pending work.
-
-`deploy-preview` therefore classifies the drift *before* pushing, via
-[`scripts/migrations/check-remote-migration-drift.mjs`](../scripts/migrations/check-remote-migration-drift.mjs):
-
-| Remote state | Local pending | Outcome |
-|---|---|---|
-| in sync, or behind | any | **push** — `supabase db push --include-all`, unchanged |
-| ahead (unknown versions) | none | **skip** — the push would be a no-op; warn and continue |
-| ahead (unknown versions) | one or more | **fail** — ambiguous; the annotation names both sides |
-
-The `skip` outcome is safe by construction: with zero local-pending migrations
-there is no work a successful push would have done. The unknown versions
-reconcile on their own when the PR that introduced them merges. The step never
-runs `migration repair` and never mutates the remote's migration history —
-reverting a history row does not undo the schema objects, so a later merge of
-those same files would fail on "already exists".
-
-The `fail` outcome is the one that needs a human. Either merge the PR that owns
-the drifted versions, or — if those changes were abandoned — revert them on the
-preview project and clear the history rows the annotation names:
-
-```bash
-supabase migration repair --status reverted 00049 00050 00051
-```
-
-`deploy-production` is deliberately **not** given this tolerance: nothing but
-`deploy.yml` ever pushes to production, so a remote ahead of `main` there is a
-real anomaly and must stop the pipeline.
-
-#### How the classifier is wired in
-
-The classifier is live in the workflows (no manual step — unlike the older
-"Wiring the sweep into CI" section below, this one was committed directly):
-
-- **`.github/workflows/deploy.yml`**, `deploy-preview` job only: a
-  `Classify migration drift against preview` step (`id: drift`) runs
-  `supabase migration list --linked` through the classifier after `Link`, and
-  the `Push database migrations` step is gated on `steps.drift.outputs.action ==
-  'push'`. A `fail` verdict exits non-zero and stops the deploy; `skip` continues
-  to the function deploy without pushing. `deploy-production` is left strict.
-- **`.github/workflows/ci.yml`**: the `changes` job's migration path filter also
-  matches `scripts/migrations/check-remote-migration-drift`, and the `migration-order` job
-  unit-tests the classifier (`node --test scripts/migrations/check-remote-migration-drift.test.mjs`)
-  alongside the ordering guard.
-
-If the classifier ever returns `fail`, the interim manual unblock is its own
-advice: confirm nothing is pending locally, then let the next deploy through by
-repairing the drifted rows on the preview project — or just run the rebuild
-workflow below, which clears the drift wholesale.
-
-### Rebuilding the shared preview project
-
-The classifier above teaches `main`'s deploy to **tolerate** drift; it never
-removes it. Because migrations are forward-only, a `/preview` run on a PR that
-is later edited or abandoned leaves its versions **and their schema objects** on
-the shared project permanently — so over time the preview database accumulates
-orphan tables/functions and history rows that no migration file describes. The
-`skip` outcome hides that indefinitely, and a genuine `fail` (a real migration
-landing while drift is present) needs a human every time.
-
-The preview project is **disposable** — nothing of lasting value lives there, it
-exists only to smoke-test deploys and back the Vercel preview — so the correct
-reconciliation is not a surgical per-PR cleanup (impossible without down
-migrations) but a periodic **full rebuild** from the migration files:
-
-```
-supabase db reset --linked
-```
-
-`db reset --linked` drops and re-provisions the linked remote database the same
-way Supabase originally created it, then re-applies every migration on this ref.
-Grants and RLS defaults come back natively — this is deliberately **not** a
-hand-rolled `DROP SCHEMA public CASCADE`, which would then have to restore the
-public-schema grants exactly or silently break `anon`/RLS access. One rebuild
-clears every drifted history row and orphan object at once, so accumulation is
-bounded regardless of how many previews piled up between rebuilds.
-
-This is a companion to the classifier, not a replacement: the classifier keeps
-`main` shipping **between** rebuilds; the rebuild keeps the shared project from
-rotting. Neither needs Supabase branching (unavailable on the free plan).
-
-The rebuild **is destructive and the project is shared** — it wipes any
-in-flight `/preview` state, so re-run `/preview` on a PR afterwards. It runs
-on-demand and on a low-traffic weekly cron, never silently mid-deploy.
-
-#### The rebuild workflow
-
-The rebuild is committed as
-[`.github/workflows/rebuild-preview.yml`](../.github/workflows/rebuild-preview.yml).
-It runs `supabase db reset --linked` against the `preview` project (Environment-
-scoped secrets + an explicit production-ref guard), then redeploys the edge
-functions. Three ways to trigger it:
-
-- **Actions ▸ Run workflow** (`workflow_dispatch`) — the manual path.
-- **A `/reset-preview` comment on any PR** — gated to OWNER/MEMBER/COLLABORATOR
-  by a guard job modeled on `preview.yml`'s `/preview`. Unlike `/preview` it does
-  **not** check out the PR head; it rebuilds to `main`'s migration baseline. It's
-  the ergonomic surface — you notice drift on a PR, so you clear it from that
-  thread — but the reset is shared and destructive, so it still wipes every other
-  in-flight preview. That's acceptable for a disposable project; it's why the
-  comment path is maintainer-gated.
-- **A weekly `cron`** (Sundays 04:00 UTC) — the unattended flush.
-
-The **first** manual `workflow_dispatch` run is worth doing deliberately: it
-clears any current drift wholesale (so a live wedge needs no manual `migration
-repair`), and it's where you confirm whether the pinned Supabase CLI prompts on
-`db reset --linked` in CI — before the cron ever fires. If it hangs on a prompt,
-drive it non-interactively with whatever confirmation flag the installed CLI
-exposes.
-
-A reset wipes **everything**, including the orgs-smoke user (see "Seed the
-orgs-smoke user" below). The workflow re-creates that user right after the reset,
-and `smoke-preview` ensures it again before every JWT mint, so the orgs REST smoke
-keeps running across rebuilds with no manual step.
+Left in place and unused, for a future replacement: `scripts/migrations/check-remote-migration-drift.mjs` (the drift classifier the preview deploy ran) and `scripts/seed/` (the demo-data seeder behind `/preview --seed`). If a persistent Supabase branch is added later, point a `preview` environment at it and reintroduce a preview stage in `deploy.yml`.
 
 ### Failure notifications (Discord)
 
@@ -740,8 +591,7 @@ never touched, so reverting it would regress a healthy deployment.
 ### Smoke telemetry (observable in Dash0, tagged `test`)
 
 The smoke jobs are instrumented so a failure is diagnosable from telemetry, not
-only the CI log. Each smoke job (`deploy.yml` smoke-preview/smoke-production,
-`preview.yml` smoke, `ci.yml` integration) sets three job-wide env vars:
+only the CI log. Each smoke job (`deploy.yml` smoke-production, `ci.yml` integration) sets three job-wide env vars:
 
 - `LOREKIT_TELEMETRY_TOKEN` — turns on CLI OTLP export, which is off in a source
   checkout (the token is injected only at npm publish), so `install` /
@@ -766,8 +616,7 @@ graceful no-export, never a broken start.
 
 ### Smoke-test data hygiene
 
-The smoke suites write to **real projects** — the preview/staging project in
-`smoke-preview`, and (via `doctor --deep`) production itself. Every row they
+The smoke suites write to **real projects** — (via `doctor --deep`) production itself, and any hosted project you point them at by hand. Every row they
 create is a row in a live tenant, so cleanup is part of the contract, not an
 afterthought. It has two layers, because one hook cannot cover both failure
 modes:
@@ -812,7 +661,7 @@ throwaway local stack, where there is only one tenant).
 #### Wiring the sweep into CI (one-time, must be committed by a human)
 
 The GitHub App that opens automated PRs cannot modify `.github/workflows/**`
-(no `workflows` permission), so the three steps below are **not** applied by the
+(no `workflows` permission), so the two steps below are **not** applied by the
 PR that added the sweeper — add them by hand. Everything else (the suites'
 self-cleanup, the script) works without them; these are what make the orphan
 sweep run automatically.
@@ -835,21 +684,7 @@ nothing downstream rolls back on this job.
         run: node scripts/smoke/smoke-cleanup.mjs --min-age-minutes 0 --allow-service-role --strict
 ```
 
-**2. `deploy.yml` → `smoke-preview` job**, as the last step. `if: always()` is
-the point — the runs that leak are exactly the ones where an earlier step failed.
-No `--strict`: cleanup must never red a deploy.
-
-```yaml
-      - name: Smoke cleanup — sweep orphaned artefacts from preview
-        if: always()
-        env:
-          LOREKIT_REST_BASE_URL: https://${{ secrets.SUPABASE_PROJECT_REF }}.supabase.co/functions/v1
-          LOREKIT_SMOKE_TOKEN: ${{ secrets.LOREKIT_SMOKE_TOKEN }}
-          LOREKIT_SMOKE_JWT: ${{ steps.smokejwt.outputs.jwt }}
-        run: node scripts/smoke/smoke-cleanup.mjs --min-age-minutes 30
-```
-
-**3. `deploy.yml` → `smoke-production` job**, as the last step — **report-only**.
+**2. `deploy.yml` → `smoke-production` job**, as the last step — **report-only**.
 Nothing in that job mints smoke artefacts (the `doctor --deep` probe uses a fixed
 key the pattern deliberately does not match, and force-deletes it in a `finally`),
 so a non-empty plan here is a signal to act on, not something to delete inside a
@@ -883,16 +718,14 @@ This is a one-off cleanup — the suites no longer create them.
 
 ### Environments and secrets
 
-The pipeline targets **two Supabase projects** (a dedicated preview project +
-production) via GitHub **Environments** (Settings ▸ Environments). Secrets share
-the same *names* across environments; the `environment:` on each job selects the
-right values:
+The pipeline targets the **production** Supabase project via the GitHub
+**Environment** `production` (Settings ▸ Environments):
 
-| Secret | `preview` environment | `production` environment |
-|--------|-----------------------|--------------------------|
-| `SUPABASE_PROJECT_REF` | preview project ref | production project ref |
-| `SUPABASE_DB_PASSWORD` | preview DB password | production DB password |
-| `LOREKIT_SMOKE_TOKEN` | preview `lk_rw_*` token | production `lk_rw_*` token |
+| Secret | `production` environment |
+|--------|--------------------------|
+| `SUPABASE_PROJECT_REF` | production project ref |
+| `SUPABASE_DB_PASSWORD` | production DB password |
+| `LOREKIT_SMOKE_TOKEN` | production `lk_rw_*` token |
 
 > `LOREKIT_SMOKE_TOKEN` should be an **`lk_rw_*`** token, not the service-role
 > key. The CLI `doctor --deep` write round-trip only runs for a read+write
@@ -907,26 +740,11 @@ right values:
 > The orgs audit read-back runs off `LOREKIT_SMOKE_JWT` (a user JWT) and is
 > unaffected.
 
-**Optional — the orgs REST smoke suite (`smoke-preview` only).** Unset → the
-suite is announced-skipped and the memories suite still runs; the deploy is
-never blocked. Set all four to enable it:
-
-| Secret | `preview` environment |
-|--------|-----------------------|
-| `SUPABASE_ANON_KEY` | preview anon (publishable) key |
-| `SUPABASE_SERVICE_ROLE_KEY` | preview service-role key — lets CI (re)create the smoke user after a reset; without it the suite skips again after the next weekly rebuild |
-| `LOREKIT_SMOKE_EMAIL` | fixed smoke user's email |
-| `LOREKIT_SMOKE_PASSWORD` | fixed smoke user's password |
-
-The org endpoints require a real Supabase **user JWT** (`lk_*` tokens and the
-service-role key are rejected), so `smoke-preview` mints one per run by signing
-in as this fixed user. On **preview** the pipeline creates that user itself —
-see [Seed the orgs-smoke user](#seed-the-orgs-smoke-user) below.
+The orgs REST smoke suite needed a fixed Supabase user on the preview project and has no target now (see [the retired preview project](#retired-the-shared-preview-supabase-project)).
 
 Repo-level secrets (not environment-scoped): `SUPABASE_ACCESS_TOKEN` (a Supabase
 personal access token); the three **Vercel** secrets the web jobs use —
-`VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` (the same set `preview.yml`
-already relies on); `LOREKIT_TELEMETRY_TOKEN` (the Dash0 ingest-only token — the
+`VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` (the same set `web-preview-deploy.yml` relies on); `LOREKIT_TELEMETRY_TOKEN` (the Dash0 ingest-only token — the
 smoke jobs pass it so their telemetry exports; see [Smoke telemetry](#smoke-telemetry-observable-in-dash0-tagged-test),
 and it is also injected into the CLI tarball at publish by `release.yml`); and —
 optionally — `DISCORD_WEBHOOK_URL` for
@@ -948,24 +766,9 @@ Variables), both optional:
   token's team and the linked project ([Vercel bug #11712](https://github.com/vercel/vercel/issues/11712)),
   so an unset value would try to promote into `mads-thines-projects` and 403.
 
-#### Seed the orgs-smoke user
+#### Seed a smoke user by hand
 
-The orgs smoke signs in as a fixed user. On the **preview** project the pipeline
-creates it: `smoke-preview` (in `deploy.yml` and `preview.yml`) runs the
-idempotent seed script right before it mints the JWT, and `rebuild-preview.yml`
-runs it right after `db reset`. The script signs in first and touches the Auth
-admin API only when that fails (the user is missing after a reset, or its
-password drifted from `LOREKIT_SMOKE_PASSWORD`). It then creates and
-email-confirms the user, or resets its password, and verifies the sign-in.
-
-The seed needs the service-role key (the Auth admin API). It is the `preview`
-environment's `SUPABASE_SERVICE_ROLE_KEY`, set on that one step only, so it can
-never reach production; the step also refuses outright when the project ref is
-the production one. Seeding is best-effort, like the mint: a failure warns and the
-orgs suite skips that run.
-
-Production is never seeded by CI. To seed it (or any project by hand), run the
-script from a trusted admin shell:
+`scripts/smoke/seed-smoke-user.mjs` creates (or repairs) a fixed Supabase user on any project. Nothing in CI runs it now. Run it from a trusted admin shell:
 
 ```bash
 SUPABASE_URL=https://<project-ref>.supabase.co \
@@ -974,57 +777,6 @@ LOREKIT_SMOKE_EMAIL=<email> \
 LOREKIT_SMOKE_PASSWORD='<password>' \
   node scripts/smoke/seed-smoke-user.mjs
 ```
-
-#### Seed the preview with demo data
-
-A fresh `/preview` deploy pushes migrations and edge functions, but the
-account behind it usually has no lore — the dashboard shows an empty Explorer,
-a flat heatmap, and an Insights page with nothing to compute a ratio from.
-Comment **`/preview --seed`** (instead of plain `/preview`) on a PR to also
-populate it: `scripts/seed/seed-preview.mjs` writes a realistic, backdated
-dataset — memories across every scope type and Explorer filter dimension
-(label, kind, host, agent, trigger, origin repo/branch/PR), a mix of archived,
-protected, and expired-or-active-TTL rows, an org with a couple of org-owned
-memories, and ~30 days of usage events, per-memory read/opened counters, and
-citations — under the fixed smoke-user account (`LOREKIT_SMOKE_EMAIL`).
-
-**Opt-in, not the default**, for three reasons: the preview project is
-*shared* across every open PR's `/preview` run, so an implicit seed on every
-comment would mean one PR's preview silently changes what another PR's
-preview shows; most `/preview` runs exist to exercise the API contract and
-never open the dashboard; and an always-seeded account makes the genuinely
-empty state (onboarding, first-token mint, the empty Explorer) untestable.
-
-```bash
-# What the `seed` job in preview.yml runs — the Management API channel, no
-# new secret (SUPABASE_ACCESS_TOKEN is already a repo-level secret).
-SUPABASE_ACCESS_TOKEN=<token> SUPABASE_PROJECT_REF=<preview-ref> \
-  node scripts/seed/seed-preview.mjs --user-email <smoke-user-email>
-
-# Local / supabase start — no Management API token needed.
-node scripts/seed/seed-preview.mjs --user-email <email> \
-  --psql postgresql://postgres:postgres@127.0.0.1:54322/postgres
-
-node scripts/seed/seed-preview.mjs --user-email <email> --dry-run   # print the SQL, write nothing
-node scripts/seed/seed-preview.mjs --user-email <email> --reset     # wipe this seed's rows first, then reseed
-```
-
-The target user must already exist — seed it first with
-[`seed-smoke-user.mjs`](#seed-the-orgs-smoke-user) above; this script never
-creates one. On preview, CI keeps that user in place (the `smoke-preview` jobs,
-`/preview --seed`, and rebuild-preview.yml all run `seed-smoke-user.mjs`). It refuses the
-**production** project ref unconditionally (no override flag), matching
-[Rebuilding the shared preview project](#rebuilding-the-shared-preview-project)'s
-own belt-and-suspenders check. Every seeded memory's key is prefixed
-`preview-seed/` — search the Explorer for that prefix to find (or `--reset` to
-remove) exactly what this script wrote, and nothing else. Re-running it is
-close to idempotent: memories upsert on `(user_id, scope, key)`, so a reseed
-without `--reset` refreshes the same rows rather than duplicating them.
-
-A [Rebuilding the shared preview project](#rebuilding-the-shared-preview-project)
-run wipes any seeded demo data along with everything else. The smoke user comes
-back on its own (the rebuild re-creates it, and so does `/preview --seed`'s own
-job), so reseed with `/preview --seed` on any open PR.
 
 ### Recommended branch protection
 
