@@ -1,0 +1,37 @@
+{
+  "decision": "pass",
+  "reason": "not user-visible — no UI file in the diff; verify report present (proven at Ready)",
+  "doorTier": "n/a",
+  "blocker_code": null,
+  "refused_by": null,
+  "user_visible": false,
+  "hosted": true,
+  "has_flag_contract": false,
+  "flag": null,
+  "no_flag_class": null,
+  "human_verified": null,
+  "flag_triggers": [],
+  "trigger_kinds": null,
+  "new_ui_files": 0,
+  "ui_lines": 0,
+  "story_lines": 0,
+  "warning": null,
+  "ui_files": [],
+  "ci": "not checked (--early)",
+  "threads": "not checked (--early)",
+  "proof_required": true,
+  "proof_exempt": null,
+  "media_required": false,
+  "proof": "report complete",
+  "door": {
+    "tier": "n/a",
+    "merge": "autonomous",
+    "activation": "on-deploy",
+    "why": "not user-visible — no UI file in the diff"
+  },
+  "early_gate": {
+    "pr": "https://github.com/mthines/lorekit/pull/787",
+    "head": "f52199c16094c96dea9b6a2749403b3753426cc1"
+  }
+}
+MERGE_GATE: pass — not user-visible — no UI file in the diff; verify report present (proven at Ready)
