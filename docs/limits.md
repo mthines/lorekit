@@ -272,9 +272,12 @@ Insights preset and the matching retention must move with it.
 
 Deleting rows does not shrink the database file by itself: dead space is only
 reused by later inserts, and the free-tier gauge counts `pg_database_size`.
-Migration 00132 therefore rewrites `memory_read_daily` after its one-time backlog
-delete (`CLUSTER`). The daily purges after that keep the table at a steady size,
-so no further rewrite is needed.
+Migration 00132 therefore rewrites `memory_read_daily` for its one-time backlog
+delete: it copies the rows it keeps, truncates the table and re-inserts them. A
+`DELETE` followed by `CLUSTER` in the same transaction would not shrink the file,
+because the tuples that transaction just deleted still count as recently dead. The
+daily purges after that keep the table at a steady size, so no further rewrite is
+needed.
 
 Counters on `memories` (`read_count`, `opened_count`, `last_read_at`) are
 lifetime values, independent of `memory_read_daily`. Purging the rollup never

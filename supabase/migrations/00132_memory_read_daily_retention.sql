@@ -47,13 +47,14 @@
 --      `lorekit-purge-old-memory-read-daily` daily at 02:15 UTC, after the
 --      usage_events purge so the two never overlap. Idempotent; a no-op
 --      without pg_cron, like the other jobs.
---   3. Deletes the backlog once and CLUSTERs the table so the freed space is
---      RETURNED to the database size. A plain DELETE leaves dead tuples behind,
---      and the free-tier cap counts `pg_database_size`, so without the rewrite
---      the 500 MB gauge would not move. CLUSTER holds ACCESS EXCLUSIVE for the
---      rewrite of a ~45k-row table (well under a second) and shares 00130's
---      lock_timeout + retry loop, so a busy table makes the deploy retry
---      instead of hang.
+--   3. Deletes the backlog once by REWRITING the table (keep the recent rows,
+--      TRUNCATE, re-insert), so the freed space is RETURNED to the database
+--      size. A plain DELETE leaves dead tuples behind, and the free-tier cap
+--      counts `pg_database_size`, so without the rewrite the 500 MB gauge would
+--      not move. It holds ACCESS EXCLUSIVE for a ~64k-row copy (about a second)
+--      and shares 00130's lock_timeout + retry loop, so a busy table makes the
+--      deploy retry instead of hang. Writers (`lorekit_record_memory_reads`)
+--      wait on the lock, then continue on the rewritten table.
 --
 -- IRREVERSIBLE: the deleted rows are gone. They are a derived day-rollup of
 -- reads older than any window a reader can request; the lifetime counters on
@@ -128,8 +129,13 @@ grant execute on function lorekit_schedule_maintenance() to service_role;
 
 select lorekit_schedule_maintenance();
 
--- Delete the backlog and give the space back. Retry on a lock timeout, like
--- 00130's index drops: 20 attempts, 3 s apart, then fail the deploy loudly.
+-- Delete the backlog and give the space back: copy the rows worth keeping,
+-- TRUNCATE (a new, empty file), put them back in key order. Not DELETE +
+-- CLUSTER or VACUUM FULL: inside one transaction those still copy the tuples
+-- this very transaction just deleted (they count as "recently dead"), so the
+-- file would not shrink. The lock is taken first and retried on a lock timeout,
+-- like 00130's index drops: 20 attempts, 3 s apart, then the deploy fails loudly.
+-- The 35 days is the function default above; keep the two in step.
 do $$
 declare
   v_attempt integer;
@@ -137,8 +143,14 @@ declare
 begin
   for v_attempt in 1 .. 20 loop
     begin
-      perform lorekit_purge_old_memory_read_daily();
-      cluster public.memory_read_daily using memory_read_daily_pkey;
+      lock table public.memory_read_daily in access exclusive mode;
+      create temp table memory_read_daily_keep on commit drop as
+        select * from public.memory_read_daily
+         where day >= (now() - interval '35 days')::date;
+      truncate public.memory_read_daily;
+      insert into public.memory_read_daily
+        select * from memory_read_daily_keep order by memory_id, day, read_kind;
+      drop table memory_read_daily_keep;
       v_done := true;
       exit;
     exception when lock_not_available then
