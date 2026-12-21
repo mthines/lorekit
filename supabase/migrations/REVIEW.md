@@ -47,8 +47,8 @@ A migration that breaks an invariant below is a defect, not a style point.
 5. A partial-index predicate is immutable, and the query restates it verbatim or the planner skips the index.
 6. Vector indexes are HNSW, not IVFFlat, and stay at or under 2000 dimensions (00060).
 7. A new RLS policy writes `(select auth.uid())`, not a bare `auth.uid()`, so it is evaluated once per
-   statement; tenant visibility reuses `lorekit_member_org_ids()`. Existing policies that still use the bare
-   form are legacy, and a diff that does not touch them is not a finding.
+   statement; tenant visibility reuses `lorekit_member_org_ids()`. 00131 rewrote the last legacy policies, and
+   `migrations.test.sql` §131 now fails on any policy that calls an auth function bare.
 8. Every `SECURITY DEFINER` function sets `search_path` and authorises inside its own body. The `lk_*`
    token path runs as service-role and bypasses RLS, so a definer RPC that trusts a caller-supplied
    user id is a cross-tenant hole.
