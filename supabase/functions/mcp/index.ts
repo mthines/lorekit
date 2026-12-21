@@ -167,6 +167,7 @@ Deno.serve(async (req: Request) => {
       'auth.result': 'ok',
       'auth.type': auth.type,
       ...(auth.userId ? { 'auth.user_id': auth.userId } : {}),
+      ...(auth.tokenId ? { 'auth.token_id': auth.tokenId } : {}),
     });
 
     // A BYOD misconfiguration (e.g. LOREKIT_STORAGE_URL without the service

@@ -37,6 +37,8 @@ export interface AuthContext {
    * remember it.
    */
   keyScoping?: KeyRestriction;
+  /** api_key only: the `api_tokens.id` that authenticated (row id, never the secret or hash). */
+  tokenId?: string;
 }
 
 async function sha256hex(text: string): Promise<string> {
@@ -175,7 +177,7 @@ async function resolveAuthTiers(
     // error message can still echo a value in some other form, and the filter
     // here is the token hash, the stored credential. Defence in depth: the
     // query runs on the raw client and only the timing is spanned.
-    const lookupSpan = authSpan?.child('SELECT user_id,permissions,scopes,org_access,org_ids FROM api_tokens', {
+    const lookupSpan = authSpan?.child('SELECT id,user_id,permissions,scopes,org_access,org_ids FROM api_tokens', {
       'db.system': 'postgresql',
       'db.operation.name': 'SELECT',
       'db.collection.name': 'api_tokens',
@@ -200,7 +202,7 @@ async function resolveAuthTiers(
     try {
       const result = await serviceDb
         .from('api_tokens')
-        .select('user_id, permissions, scopes, org_access, org_ids')
+        .select('id, user_id, permissions, scopes, org_access, org_ids')
         .eq('token_hash', hash)
         .maybeSingle();
       data = result.data;
@@ -251,10 +253,13 @@ async function resolveAuthTiers(
       'auth.outcome': 'api_key_valid',
       'auth.type': 'api_key',
       'auth.user_id': data.user_id as string,
+      // The row id only — never the token or its hash.
+      'auth.token_id': data.id as string,
     });
     return {
       type: 'api_key',
       userId: data.user_id as string,
+      tokenId: data.id as string,
       permissions: data.permissions as string[],
       keyScoping: normalizeKeyRestriction(data),
     };

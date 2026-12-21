@@ -163,6 +163,8 @@ Rules:
   cannot read it. `traceRequest` never mutates the handler's Response in place — it copies
   the headers and rebuilds the Response (status, statusText, body preserved), so an
   immutable or bodiless (204/304) Response is handled correctly.
+  To stamp `http.response.body.size` it also reads the body once (`response-size.ts`) and re-sends
+  that same buffer; only a `text/event-stream` response is passed through unread and unmeasured.
 
 ### respond.ts
 - Thin wrappers for every HTTP status. Always pass `cors` as the last argument.

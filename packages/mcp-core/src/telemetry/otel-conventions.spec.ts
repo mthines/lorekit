@@ -365,6 +365,19 @@ describe('self-time attribution — the edge stand-in for a CPU profile', () => 
     expect(otel()).toMatch(/import \{ attributeIoTime.*\} from '\.\/io-ledger\.ts'/);
   });
 
+  it('stamps the response size before the span ends, from the mirrored helper', () => {
+    // Egress is what the free tier bills; `http.response.body.size` is the only
+    // per-request figure. Attributes set after `end()` are never exported, and the
+    // measured body is what must be sent — `withTraceparent` takes it explicitly.
+    const src = otel();
+    expect(src).toMatch(/import \{ measureResponseBody \} from '\.\/response-size\.ts'/);
+    const stamp = src.indexOf("'http.response.body.size'");
+    const end = src.indexOf('span.end();\n    batch.flush()');
+    expect(stamp).toBeGreaterThan(-1);
+    expect(stamp).toBeLessThan(end);
+    expect(src).toMatch(/return withTraceparent\(response, ctx, measured\.body\)/);
+  });
+
   it('feeds the ledger from the span KIND, so any outbound call counts', () => {
     // Hooked on `kind === CLIENT` in `end()` rather than inside TracedQuery, so
     // a hand-rolled CLIENT span around a `fetch` is attributed for free.

@@ -17,6 +17,13 @@ export interface AuthContext {
    * `keyRestriction()` so no call site has to remember that.
    */
   keyScoping?: KeyRestriction;
+  /**
+   * api_key only: the `api_tokens.id` of the key that authenticated — the row
+   * id, never the secret or its hash. Stamped on the root span as
+   * `auth.token_id` so a runaway key is attributable among an account's many.
+   * Absent for every other tier, never empty.
+   */
+  tokenId?: string;
 }
 
 /**
@@ -83,15 +90,15 @@ export async function resolveRestAuth(req: Request, parentSpan: Span): Promise<R
     // here is the token hash, the stored credential. Defence in depth: the
     // query runs on the raw client and only the timing is spanned, same as the
     // MCP counterpart.
-    const lookupSpan = span.child('SELECT user_id,permissions,scopes,org_access,org_ids FROM api_tokens', {
+    const lookupSpan = span.child('SELECT id,user_id,permissions,scopes,org_access,org_ids FROM api_tokens', {
       'db.system': 'postgresql',
       'db.operation.name': 'SELECT',
       'db.collection.name': 'api_tokens',
     }, SPAN_KIND_CLIENT);
-    let data: { user_id: string; permissions: string[] | null; scopes?: unknown; org_access?: unknown; org_ids?: unknown } | null = null;
+    let data: { id: string; user_id: string; permissions: string[] | null; scopes?: unknown; org_access?: unknown; org_ids?: unknown } | null = null;
     let success = false;
     try {
-      const result = await db.from('api_tokens').select('user_id,permissions,scopes,org_access,org_ids').eq('token_hash', hash).maybeSingle();
+      const result = await db.from('api_tokens').select('id,user_id,permissions,scopes,org_access,org_ids').eq('token_hash', hash).maybeSingle();
       data = result.data;
       success = !result.error;
       if (result.error) {
@@ -119,11 +126,12 @@ export async function resolveRestAuth(req: Request, parentSpan: Span): Promise<R
       }).end();
     }
     if (!data) { span.clientError('invalid_api_key').end(); return null; }
-    span.setAttributes({ 'auth.type': 'api_key', 'auth.outcome': 'ok', 'auth.user_id': data.user_id }).end();
+    span.setAttributes({ 'auth.type': 'api_key', 'auth.outcome': 'ok', 'auth.user_id': data.user_id, 'auth.token_id': data.id }).end();
     return {
       auth: {
         type: 'api_key',
         userId: data.user_id,
+        tokenId: data.id,
         permissions: data.permissions ?? [],
         keyScoping: normalizeKeyRestriction(data),
       },

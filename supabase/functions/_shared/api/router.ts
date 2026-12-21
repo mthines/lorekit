@@ -281,6 +281,10 @@ export function createRouter(routes: Route[], functionName: string) {
       span.setAttributes({
         'auth.type': usageAuthType(resolved.auth),
         ...(usageUserId !== null ? { 'auth.user_id': usageUserId } : {}),
+        // Which `api_tokens` row authenticated — one account holds many keys, and
+        // `auth.user_id` alone cannot say which one is polling. Row id only;
+        // absent (never empty) for JWT and service-role callers.
+        ...(resolved.auth.tokenId ? { 'auth.token_id': resolved.auth.tokenId } : {}),
       });
       // ...and on the HANDLER span (`lorekit.memories.get/quota`, the write
       // route, …), which is where handlers stamp what they learned —
@@ -289,6 +293,7 @@ export function createRouter(routes: Route[], functionName: string) {
       // root, so the identity has to sit beside those facts for "memories per
       // user" to be chartable. Same id, same absent-never-empty rule.
       if (usageUserId !== null) hs.setAttributes({ 'auth.user_id': usageUserId });
+      if (resolved.auth.tokenId) hs.setAttributes({ 'auth.token_id': resolved.auth.tokenId });
 
       // Only from the query string: the router must not consume the request
       // body to peek at a scope, so body-carried scopes report null. Same
