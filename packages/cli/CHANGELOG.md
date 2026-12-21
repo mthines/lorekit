@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.82.0](https://github.com/mthines/lorekit/compare/cli-v1.81.0...cli-v1.82.0) (2026-12-21)
+
+
+### Features
+
+* **edge:** attribute API-key requests to their token and record response size ([#787](https://github.com/mthines/lorekit/issues/787)) ([53e44c1](https://github.com/mthines/lorekit/commit/53e44c10d09edf96c3b01d37114909ceae909dcb))
+
 ## [1.81.0](https://github.com/mthines/lorekit/compare/cli-v1.80.0...cli-v1.81.0) (2026-12-18)
 
 
