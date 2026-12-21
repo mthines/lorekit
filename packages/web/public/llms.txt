@@ -981,6 +981,11 @@ Postgres — never a semantic or vector similarity, and nothing on this path cal
 | Requests per minute per user | 120 |
 
 Archiving a lesson frees cap headroom immediately. Service-role / CI tokens are exempt.
+
+Telemetry is bounded too. `GET /memories/usage` and `/memories/read-activity` read usage events,
+kept **90 days**, so `period=all` means the last 90 days. `GET /memories/utility`'s `cost` sums a
+daily read rollup kept **35 days**, so a `since` older than that returns only what remains. The
+audit log is not purged.
 When the cap is hit, `memory.write` returns a tool error (see below) telling you
 to archive or delete first — you can act on it and retry.
 Rate-limited requests receive HTTP 429 with a `Retry-After` header.

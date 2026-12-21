@@ -206,7 +206,7 @@ lacks the `id` tiebreaker the keyset predicate needs).
 
 Lightweight structured telemetry for plan-sizing analysis, appended on every significant MCP tool call outcome. Rows are stored in **Postgres** (not exported to Dash0 traces) so you can query them directly in SQL without a Dash0 token. See [otel.md](./otel.md#structured-usage-events-usage_events-table) for the schema, retention policy, and example queries.
 
-Key columns: `user_id`, `org_id`, `plan_name`, `tool_name`, `scope_type`, `auth_type`, `outcome` (`ok` | `cap_exceeded` | `rate_limited` | `permission_denied` | `error`), `duration_ms`. Rows are retained 90 days and purged weekly by `lorekit_purge_old_usage_events()`.
+Key columns: `user_id`, `org_id`, `plan_name`, `tool_name`, `scope_type`, `auth_type`, `outcome` (`ok` | `cap_exceeded` | `rate_limited` | `permission_denied` | `error`), `duration_ms`. Rows are retained 90 days and purged daily (02:00 UTC) by `lorekit_purge_old_usage_events()`; see [limits.md](./limits.md#data-retention) for why 90 days is the floor.
 
 `tool_name` draws from ONE vocabulary across both surfaces — a REST route
 reports the MCP tool it is the equivalent of (`rest-tool-name.ts`), so

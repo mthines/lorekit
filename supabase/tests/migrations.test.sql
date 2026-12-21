@@ -12877,6 +12877,69 @@ begin
 end;
 $$;
 
+-- ── 132. memory_read_daily has a 35-day retention and a daily purge (00132) ──
+-- The only reader of `memory_read_daily` is the delivery-cost sum, which the
+-- dashboard calls with `since = now - 30 days` and compares at DAY grain, so the
+-- oldest day it can read is today - 31. The purge keeps 35 days and must keep
+-- the day on the boundary whole. `usage_events` keeps its 90 days (the longest
+-- window a shipped reader uses), so its purge default must not move either.
+do $$
+declare
+  v_user uuid := '00000000-0000-0000-0000-0000000000e1';
+  v_m    uuid;
+  v_n    integer;
+begin
+  insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at)
+  values ('00000000-0000-0000-0000-000000000000', v_user, 'authenticated', 'authenticated', 'lk-mig-e1@test.local', now(), now());
+  insert into memories (user_id, scope, key, value) values (v_user, 'global', 'retention-132', 'v')
+    returning id into v_m;
+
+  -- 31 days old is what the cost window reads; 35 is the last kept day; 36 goes.
+  insert into memory_read_daily (memory_id, day, read_kind, count) values
+    (v_m, current_date - 31, 'targeted', 1),
+    (v_m, current_date - 35, 'bulk',     1),
+    (v_m, current_date - 36, 'bulk',     1),
+    (v_m, current_date - 90, 'targeted', 1);
+
+  v_n := lorekit_purge_old_memory_read_daily();
+  assert v_n = 2, format('132 AC-1: the default purge must delete the two rows older than 35 days, got %s', v_n);
+  assert (select count(*) = 2 from memory_read_daily where memory_id = v_m),
+    '132 AC-1: the 31-day and 35-day rows must survive';
+  assert lorekit_purge_old_memory_read_daily() = 0, '132 AC-1: a second run must delete nothing';
+  assert lorekit_purge_old_memory_read_daily(interval '33 days') = 1,
+    '132 AC-1: the interval argument must be honoured (only the 35-day row is older than 33 days)';
+  assert (select count(*) = 1 and bool_and(day = current_date - 31) from memory_read_daily where memory_id = v_m),
+    '132 AC-1: the 31-day row must survive a 33-day purge';
+
+  assert not has_function_privilege('anon', 'lorekit_purge_old_memory_read_daily(interval)', 'execute'),
+    '132 AC-2: anon must not execute the purge';
+  assert not has_function_privilege('authenticated', 'lorekit_purge_old_memory_read_daily(interval)', 'execute'),
+    '132 AC-2: authenticated must not execute the purge';
+  assert has_function_privilege('service_role', 'lorekit_purge_old_memory_read_daily(interval)', 'execute'),
+    '132 AC-2: service_role must execute the purge';
+
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform lorekit_schedule_maintenance();
+    assert (select count(*) = 1 from cron.job where jobname = 'lorekit-purge-old-memory-read-daily'),
+      '132 AC-3: the memory_read_daily purge must be scheduled exactly once';
+    assert (select command like '%lorekit_purge_old_memory_read_daily()%' from cron.job
+             where jobname = 'lorekit-purge-old-memory-read-daily'),
+      '132 AC-3: the job must call the purge';
+    assert (select schedule = '0 2 * * *' from cron.job where jobname = 'lorekit-purge-old-usage-events'),
+      '132 AC-3: the usage_events job must stay daily at 02:00';
+  end if;
+
+  -- usage_events: 91 days old is purged, 89 days old is kept.
+  insert into usage_events (user_id, tool_name, auth_type, outcome, created_at) values
+    (v_user, 'memory.read', 'jwt', 'ok', now() - interval '91 days'),
+    (v_user, 'memory.read', 'jwt', 'ok', now() - interval '89 days');
+  v_n := lorekit_purge_old_usage_events();
+  assert v_n >= 1 and not exists (select 1 from usage_events where user_id = v_user and created_at < now() - interval '90 days')
+         and exists (select 1 from usage_events where user_id = v_user and created_at >= now() - interval '90 days'),
+    '132 AC-4: usage_events must keep exactly its 90 days';
+end;
+$$;
+
 rollback;
 
 \echo 'migrations.test.sql: all assertions passed'
