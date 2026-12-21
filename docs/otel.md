@@ -771,6 +771,23 @@ is why the token lookups in `mcp/auth.ts` / `_shared/api/auth.ts` stay off
 `createTracedClient` as defence in depth (`mcp-auth-tracing.spec.ts`,
 `rest-auth-tracing.spec.ts`).
 
+### Root request spans: which API token, and how many bytes
+
+Two attributes answer "which key is polling us, and what does it cost in egress".
+
+| Attribute | Example | Set by |
+|-----------|---------|--------|
+| `auth.token_id` | `3f6c1a9e-…` | The `api_tokens.id` of the key that authenticated. **The row id only** — never the token or its hash. Stamped on the root span of `mcp` and of every REST function (and on the REST handler span, beside `auth.user_id`, because span metrics cannot join a child to its root). **Omitted**, never empty, for JWT and service-role callers: it exists only for `auth.type = api_key`. Resolved by the `api_tokens` lookup in `supabase/functions/mcp/auth.ts` and `supabase/functions/_shared/api/auth.ts`, which now also select `id`. Guarded by `packages/mcp-core/src/mcp-guards/token-id-attribution.spec.ts` |
+| `http.response.body.size` | `1843` | Bytes of the response body, UTF-8, measured by `traceRequest` on **every** edge root span (`204`/`304` report `0`). **Uncompressed** — what the handler produced; the gateway's compression happens after and is not visible from inside the isolate, so treat it as an upper bound on wire egress. Omitted for a `text/event-stream` response, which is returned unread rather than buffered (no edge function streams today). The pure measurer is `packages/mcp-core/src/telemetry/response-size.ts`, mirrored into `supabase/functions/_shared/telemetry/response-size.ts` |
+
+`auth.user_id` names the account; one account holds many tokens, so it cannot
+tell a runaway key from the others. To find one, in Dash0 group the root spans
+(`faas.name = memories`, `http.route = /memories`) by `auth.token_id` and sum
+`http.response.body.size`. Map the uuid to a name in the database:
+`select id, name, token_prefix, last_used_at from api_tokens where id = '<uuid>'`
+(or by `user_id` for the account's whole list). Spans recorded before this
+shipped carry no `auth.token_id`.
+
 ### Root request spans: `http.route` and `error.type`
 
 | Attribute | Example | Set by |

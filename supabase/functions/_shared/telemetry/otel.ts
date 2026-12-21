@@ -32,6 +32,7 @@ import type { Database } from '../db/database.types.ts';
 import type { DbClient } from '../db/db-client.ts';
 import { formatTraceparent, parseTraceparent } from './trace-context.ts';
 import { attributeIoTime, type IoInterval } from './io-ledger.ts';
+import { measureResponseBody } from './response-size.ts';
 import {
   conditionSql,
   errorTypeFrom,
@@ -747,10 +748,12 @@ export function resolveEnvironmentOverride(req: Request): string | undefined {
  * The header is only readable cross-origin because `api/cors.ts` emits
  * `Access-Control-Expose-Headers: traceparent`.
  */
-function withTraceparent<T extends Response>(response: T, ctx: TraceContext): T {
+function withTraceparent<T extends Response>(response: T, ctx: TraceContext, body: BodyInit | null): T {
   const headers = new Headers(response.headers);
   headers.set('traceparent', formatTraceparent(ctx.traceId, ctx.spanId, ctx.sampled));
-  const correlated = new Response(response.body, {
+  // `body`, not `response.body`: measuring the response already consumed it, and
+  // `measureResponseBody` hands back the bytes to send in its place.
+  const correlated = new Response(body, {
     status: response.status,
     statusText: response.statusText,
     headers,
@@ -819,7 +822,11 @@ export async function traceRequest<T extends Response>(
     // the status code as `error.type`. A handler that already named the class
     // (`span.error('Unhandled: …', errorTypeOf(e))`) keeps it.
     if (response.status >= 500) span.setErrorTypeIfAbsent(String(response.status));
-    return withTraceparent(response, ctx);
+    // Egress, per request: lets Dash0 sum bytes by `auth.token_id` / `http.route`.
+    // Omitted (not 0) for a streamed response that was not measured.
+    const measured = await measureResponseBody(response);
+    if (measured.bytes !== null) span.setAttributes({ 'http.response.body.size': measured.bytes });
+    return withTraceparent(response, ctx, measured.body);
   } catch (err) {
     span.error(`${(err as Error).name}: ${(err as Error).message}`, errorTypeOf(err));
     throw err;

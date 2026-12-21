@@ -90,6 +90,7 @@ export const mirrorPairs = [
   { core: 'packages/mcp-core/src/scope/scope-precedence.ts', edge: 'supabase/functions/_shared/scope/scope-precedence.ts', driftChecked: true },
   { core: 'packages/mcp-core/src/auth/account-wide-tools.ts', edge: 'supabase/functions/_shared/auth/account-wide-tools.ts', driftChecked: true },
   { core: 'packages/mcp-core/src/telemetry/io-ledger.ts', edge: 'supabase/functions/_shared/telemetry/io-ledger.ts', driftChecked: true },
+  { core: 'packages/mcp-core/src/telemetry/response-size.ts', edge: 'supabase/functions/_shared/telemetry/response-size.ts', driftChecked: true },
   { core: 'packages/mcp-core/src/telemetry/db-query-metrics.ts', edge: 'supabase/functions/_shared/telemetry/db-query-metrics.ts', driftChecked: true },
   { core: 'packages/mcp-core/src/telemetry/db-table-metrics.ts', edge: 'supabase/functions/_shared/telemetry/db-table-metrics.ts', driftChecked: true },
   // Retention-policy candidate/precedence logic. The SQL RPC
