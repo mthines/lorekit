@@ -178,15 +178,19 @@ describe('corsResponseHeaders', () => {
       // read" metric), so dropping it from this list does not merely lose a
       // telemetry dimension — it breaks every dashboard request.
       expect(headers['Access-Control-Allow-Headers']).toBe(
-        'Authorization, Content-Type, traceparent, tracestate, X-LoreKit-Dry-Run, X-LoreKit-Client, X-LoreKit-Correlation-Id, X-LoreKit-Session-Kind',
+        'Authorization, Content-Type, If-None-Match, traceparent, tracestate, X-LoreKit-Dry-Run, X-LoreKit-Client, X-LoreKit-Correlation-Id, X-LoreKit-Session-Kind',
       );
       // Without this a browser cannot read the server span's traceparent, which
       // is what links client-side RUM to the server trace. `X-LoreKit-User-Id`
       // is here for the same structural reason: the router sets it on every
       // authenticated response, and an unexposed header is unreadable — so
       // dropping it here would silently hide a value that IS being sent.
+      // `ETag` is the validator a script-driven conditional GET echoes back in
+      // `If-None-Match` (allowed above): neither is CORS-safelisted, so a
+      // cross-origin caller that cannot read one or send the other cannot
+      // revalidate `GET /memories`.
       expect(headers['Access-Control-Expose-Headers']).toBe(
-        'traceparent, X-LoreKit-Dry-Run, X-LoreKit-User-Id',
+        'traceparent, ETag, X-LoreKit-Dry-Run, X-LoreKit-User-Id',
       );
       expect(headers['Access-Control-Max-Age']).toBe('86400');
       // Access-Control-Allow-Origin is origin-dependent, so the response MUST
