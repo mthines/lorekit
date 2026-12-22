@@ -414,11 +414,16 @@ Postgres — never a semantic or vector similarity, and nothing on this path cal
 |-------|---------|
 | Active memories per user | 5,000 |
 | Requests per minute per user | 120 |
+| Requests per minute per API token | 240 |
+| Requests per day per API token | 5,000 |
 
 Archiving a lesson frees cap headroom immediately. Service-role / CI tokens are exempt.
 When the cap is hit, `memory.write` returns a tool error (see below) telling you
 to archive or delete first — you can act on it and retry.
 Rate-limited requests receive HTTP 429 with a `Retry-After` header.
+The per-token limits are counted per API token, on REST and MCP alike, so one
+polling script cannot spend another token's budget. A daily refusal clears at
+00:00 UTC (its `Retry-After` says when); poll less often or cache instead of retrying.
 
 ## How failures come back
 

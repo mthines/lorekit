@@ -248,3 +248,10 @@ In the dashboard → Lore Explorer → Step 2 → your token list → click the 
 - Maximum 50 scope patterns and 50 orgs per token.
 - No expiry — tokens are valid until revoked.
 - `last_used_at` is updated on every successful authentication.
+- **Request budget per API token** — a per-minute window and a per-day window, counted
+  per token (`api_tokens.id`) on both REST and MCP. Free-plan defaults: 240/min and
+  5,000/day (`plans.token_requests_per_minute` / `token_requests_per_day`; a per-user
+  `user_limits` override applies to each of that user's tokens). Past either the request
+  is refused with `429` + `Retry-After` and a message naming the window. JWT sessions
+  (the dashboard) and service-role callers have no token and are never limited this way.
+  Why a daily cap exists, and what it costs: [limits.md](./limits.md#per-token-limits).

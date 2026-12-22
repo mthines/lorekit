@@ -623,7 +623,7 @@ export function renderOpenApiMarkdown(doc: OpenApiDocument, links: MarkdownLinks
     '2. **Writes are real by default.** An operation that lists `X-LoreKit-Dry-Run` under its common headers changes data ' +
       'unless the request carries `X-LoreKit-Dry-Run: true`, which validates and authorizes it without changing anything. ' +
       'Operations that do not list it (including the `POST` reads) ignore it. See [Common headers](#common-headers).',
-    `3. **Errors.** A non-2xx response carries ${errorLink}. \`429\` means rate-limited; wait for the \`Retry-After\` header before retrying.`,
+    `3. **Errors.** A non-2xx response carries ${errorLink}. \`429\` means rate-limited; wait for the \`Retry-After\` header before retrying. An API token is also limited per API token (a per-minute and a per-day budget); its \`429\` body names the window, and a daily refusal clears at 00:00 UTC.`,
     '4. **JSON in, JSON out.** Send request bodies with `Content-Type: application/json`.',
     '',
     '## Common headers',

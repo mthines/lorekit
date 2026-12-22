@@ -38,6 +38,12 @@ rather than answering with an empty list, and it cannot enumerate scope names it
 is not allowed to read. Scoping is optional: a token you never scope behaves
 exactly as before.
 
+<TutorialCallout variant="info">
+
+**Every token has its own request budget.** On the free plan each token may make 240 requests a minute and 5,000 a day, counted per API token — a script that polls with one token never uses up another token's budget, or the dashboard's. Past the limit LoreKit answers HTTP `429` with a `Retry-After` header and says which limit was hit; the minute limit clears in seconds, the daily one at 00:00 UTC. If a script or agent polls, poll less often or cache the result. Need more? Ask support to raise it for your account.
+
+</TutorialCallout>
+
 </TutorialStep>
 
 <TutorialStep number={2} title="Point your agent at the MCP server">
