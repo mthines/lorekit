@@ -64,6 +64,27 @@ header's memory count reads `total` to show "12 of 128" for a narrowed view, rep
 version that showed how many rows had LOADED so far — a floor that understated the true match for
 any view spanning more than one page.
 
+## `GET /` is a conditional GET (`If-None-Match` → `304`)
+
+Every `200` from `GET /` carries a weak `ETag` and `Cache-Control: private, no-cache`; a request whose
+`If-None-Match` names the current list gets a body-less `304` (same `ETag`, `Cache-Control`, `Vary` and CORS
+headers, no `Content-Type`). Built in `list.ts` (`conditionalPage`) from `_shared/api/conditional-get.ts`
+(mirror of `packages/mcp-core/src/rest/conditional-get.ts`). It exists to cut egress for a client that polls an
+unchanged list; a `304` still runs the whole query, so invocations and database reads are unchanged.
+
+- **The tag hashes the page the caller may see**, after the visibility-filtered query and the key-scope check. A
+  `400`/`403`/error never carries a validator, and a `304` carries no row.
+- **The hash ignores `READ_TELEMETRY_FIELDS`** (`read_count`, `opened_count`, `last_read_at`, `last_opened_at`,
+  `cited_count`, `last_cited_at`). Each bulk read moves them on every returned row, so including them would make every
+  poll a `200`. That is why the tag is weak. Never put a read-moved column in the hash; `seen_count` and `version` stay in.
+- **A `304` is still a read**: it records the same usage event and calls `recordMemoryReads` exactly as a `200` does
+  (`LOREKIT_RECORD_READS=off` silences both). Skipping the counters on a `304` would make `read_count` and the `unseen_days`
+  retention filter depend on the client's cache.
+- **Only `GET /` is conditional.** `POST /list` (the dashboard) returns no `ETag`; the dashboard never sends `If-None-Match`,
+  and the CLI's Node `fetch` has no HTTP cache, so both behave as before.
+- `traceRequest` stamps `lorekit.cache.validation` on the root span; see `docs/otel.md`.
+- Tests: `handlers/list.conditional.test.ts` (Deno).
+
 ## The body transport — `POST /list`, `POST /facets`, `POST /activity`
 
 Each is the SAME read as the identically-named `GET`, decoded from a JSON body instead of a

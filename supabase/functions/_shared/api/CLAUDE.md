@@ -157,7 +157,7 @@ Rules:
   matching logic here — it would have no test home.
 - `corsHeaders(req)` — `corsResponseHeaders(ALLOWED, req.headers.get('Origin') ?? '')`.
 - `handlePreflight(req)` — returns 204 with CORS headers for OPTIONS requests.
-- Emits `Access-Control-Expose-Headers: traceparent, X-LoreKit-Dry-Run`. Every response produced
+- Emits `Access-Control-Expose-Headers: traceparent, ETag, X-LoreKit-Dry-Run, X-LoreKit-User-Id` and allows `If-None-Match` as a request header (the conditional `GET /memories`). Every response produced
   under `traceRequest` (`_shared/telemetry/otel.ts`) carries a `traceparent` header built from the root
   SERVER span's `traceId`/`spanId` + sampled flag; without the expose header a browser
   cannot read it. `traceRequest` never mutates the handler's Response in place — it copies

@@ -112,6 +112,25 @@ describe('generateSpec', () => {
     expect((search.parameters ?? []).some((p) => p.name === 'X-LoreKit-Dry-Run')).toBe(false);
   });
 
+  // GET /memories is a conditional GET: the 200 names its validator and a matching
+  // If-None-Match is a body-less 304. Documented so a client author finds it in the
+  // reference, not by reading response headers.
+  it('documents the conditional GET on GET /memories', () => {
+    const get = spec.paths['/memories']!.get as {
+      parameters?: Array<{ name: string; in: string }>;
+      responses: Record<string, { headers?: Record<string, unknown>; content?: unknown }>;
+    };
+    const ifNoneMatch = get.parameters?.find((p) => p.name === 'If-None-Match');
+    expect(ifNoneMatch?.in).toBe('header');
+    expect(get.responses['200']!.headers?.['ETag']).toBeDefined();
+    expect(get.responses['304']).toBeDefined();
+    expect(get.responses['304']!.content).toBeUndefined();
+    // Only the GET is conditional; the dashboard's POST /memories/list is not.
+    const post = spec.paths['/memories/list']!.post as { parameters?: Array<{ name: string }>; responses: Record<string, unknown> };
+    expect((post.parameters ?? []).some((p) => p.name === 'If-None-Match')).toBe(false);
+    expect(post.responses['304']).toBeUndefined();
+  });
+
   // The console pre-fills `true`; the server executes a request without the header.
   it('states the dry-run header defaults to a real write on the server', () => {
     const post = spec.paths['/memories']!.post as { parameters?: Array<Record<string, unknown>> };

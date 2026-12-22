@@ -197,9 +197,40 @@ export function generateSpec(baseUrl = 'https://pqokxlhvnosogizsjztg.supabase.co
       'question being asked, so an ungrammatical one is rejected rather than matched against ' +
       'nothing and reported as an empty page. The value is validated, never normalised: the ' +
       'write path stores `scope` verbatim, so the filter matches exactly what was written.',
-    security, request: { query: ListMemoriesQuerySchema },
+    security,
+    request: {
+      query: ListMemoriesQuerySchema,
+      headers: z.object({
+        'If-None-Match': z.string().optional().openapi({
+          description:
+            'The `ETag` of a list you already hold. When it names the list as it stands now the answer is ' +
+            'a body-less `304 Not Modified` instead of the page. `*` matches any current list.',
+          example: 'W/"4f2a9c1b7d3e8a05c6b1d9e2f7a30b48"',
+        }),
+      }),
+    },
     responses: {
-      200: memoryPageResponse('Paginated memories'),
+      200: {
+        ...memoryPageResponse('Paginated memories'),
+        headers: {
+          ETag: {
+            description:
+              'A weak validator for this page (`W/"…"`). Send it back in `If-None-Match` to revalidate. ' +
+              'It covers every part of the page except the per-memory read counters (`read_count`, ' +
+              '`last_read_at`, `opened_count`, `last_opened_at`, `cited_count`, `last_cited_at`), which move ' +
+              'on every read and would otherwise make each poll look new.',
+            schema: { type: 'string' },
+          },
+          'Cache-Control': { description: '`private, no-cache`: a browser may keep the page but must revalidate before reuse.', schema: { type: 'string' } },
+        },
+      },
+      304: {
+        description:
+          'Not Modified: the list still matches the `If-None-Match` validator, so no body is sent. It is still ' +
+          'a read — it counts as one and costs the same database work as a `200`; only the response body is saved. ' +
+          'Carries the same `ETag` and `Cache-Control` headers. `POST /memories/list` is never conditional.',
+        headers: { ETag: { description: 'The validator, unchanged.', schema: { type: 'string' } } },
+      },
       // Reachable for any out-of-range query param (`limit`, `expiring_within_days`)
       // and for an ungrammatical `scope`. It always was for the former — the spec
       // simply never said so; the latter arrived with the scope-filter validation.

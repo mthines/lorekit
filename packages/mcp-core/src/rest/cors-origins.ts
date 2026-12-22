@@ -128,6 +128,13 @@ function isVercelPreviewOrigin(origin: string): boolean {
 // kind a browser can read at all, so a value the router sets but does not list
 // here is invisible to the dashboard.
 //
+// `ETag` and `If-None-Match` are the two halves of a conditional GET
+// (`GET /memories`, see conditional-get.ts): the server names the list's
+// validator in `ETag`, and a script-driven client echoes it back in
+// `If-None-Match`. Neither is CORS-safelisted, so a cross-origin caller that
+// cannot read the one or send the other cannot revalidate. (A browser's own HTTP
+// cache adds `If-None-Match` itself; the allowance is for `fetch` callers that set it.)
+//
 // `Vary: Origin` is mandatory here BECAUSE `Access-Control-Allow-Origin` is
 // origin-dependent (echoed for an allowed origin, absent otherwise). Without it a
 // shared/CDN cache keyed only on the URL could serve one origin's CORS response —
@@ -136,8 +143,8 @@ function isVercelPreviewOrigin(origin: string): boolean {
 // of the request Origin even when the origin is disallowed.
 const STATIC_CORS_HEADERS: Readonly<Record<string, string>> = {
   'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type, traceparent, tracestate, X-LoreKit-Dry-Run, X-LoreKit-Client, X-LoreKit-Correlation-Id, X-LoreKit-Session-Kind',
-  'Access-Control-Expose-Headers': 'traceparent, X-LoreKit-Dry-Run, X-LoreKit-User-Id',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, If-None-Match, traceparent, tracestate, X-LoreKit-Dry-Run, X-LoreKit-Client, X-LoreKit-Correlation-Id, X-LoreKit-Session-Kind',
+  'Access-Control-Expose-Headers': 'traceparent, ETag, X-LoreKit-Dry-Run, X-LoreKit-User-Id',
   'Access-Control-Max-Age': '86400',
   'Vary': 'Origin',
 };
