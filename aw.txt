@@ -1,6 +1,0 @@
-AW RUN COMPLETE
-- Delivered: https://github.com/mthines/lorekit/pull/795
-- Proof: AC-1 pass · AC-2 pass · AC-3 pass · AC-4 pass · AC-5 pass · AC-6 pass · AC-7 pass · AC-8 pass · AC-9 pass · AC-10 pass · AC-11 pass
-- Degraded: review-loop deferred to external Ready review
-- Needs you: nothing
-- Not checked: production pg_cron scheduling and the lock behaviour of the first job runs on the live table; the full migrations.test.sql file (only section 134 ran locally, CI runs the whole file)
