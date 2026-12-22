@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.83.0](https://github.com/mthines/lorekit/compare/cli-v1.82.1...cli-v1.83.0) (2026-12-22)
+
+
+### Features
+
+* **edge:** bound what a single API token can consume per minute and per day ([#792](https://github.com/mthines/lorekit/issues/792)) ([0e2ef1c](https://github.com/mthines/lorekit/commit/0e2ef1c35695288fb01166228e978eceee1d7aea))
+
 ## [1.82.1](https://github.com/mthines/lorekit/compare/cli-v1.82.0...cli-v1.82.1) (2026-12-22)
 
 

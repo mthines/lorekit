@@ -9,12 +9,12 @@
     "subfolder": "packages/cli"
   },
   "websiteUrl": "https://lorekit.io",
-  "version": "1.82.1",
+  "version": "1.83.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@lorekit/cli",
-      "version": "1.82.1",
+      "version": "1.83.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
