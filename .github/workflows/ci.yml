@@ -1035,6 +1035,7 @@ jobs:
           [ -n "$DB_URL" ] || DB_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
           echo "Running supabase/tests/migrations.test.sql against the local database"
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/migrations.test.sql
+          psql "$DB_URL" -1 -v ON_ERROR_STOP=1 -f supabase/tests/internal-routine-grants.sql
 
       - name: Stop local Supabase
         if: always()
