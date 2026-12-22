@@ -13165,6 +13165,7 @@ declare
   v_diff text;
   v_i    int;
   v_horizon timestamptz := date_trunc('hour', now() - interval '7 days', 'UTC');
+  v_h    timestamptz;
 begin
   insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at)
   select '00000000-0000-0000-0000-000000000000', id, 'authenticated', 'authenticated', 'lk-mig-134-' || n || '@test.local', now(), now()
@@ -13288,6 +13289,52 @@ begin
   assert v_diff = '', format('134 AC-2: readers must be unchanged after a failed run, differ: %s', v_diff);
   delete from usage_events_hourly;
 
+  -- AC-2: every term of the equality check bites. A faithful rollup of one hour verifies clean;
+  -- changing only the records, only the duration or only the peak makes verify report it.
+  v_h := date_trunc('hour', v_nh - interval '35 days' + interval '3 hours', 'UTC');
+  insert into usage_events_hourly (bucket, user_id, tool_name, outcome, scope_type, scope, client, kind, host,
+                                   correlation_id, session_kind, event_count, result_count, duration_ms,
+                                   memory_count_max, first_seen, last_seen)
+  select v_h, e.user_id, e.tool_name, e.outcome, e.scope_type, e.scope, e.client, e.kind, e.host,
+         e.correlation_id, max(e.session_kind), count(*), coalesce(sum(e.result_count), 0),
+         coalesce(sum(e.duration_ms), 0), max(e.memory_count), min(e.created_at), max(e.created_at)
+    from usage_events e
+   where e.created_at >= v_h and e.created_at < v_h + interval '1 hour'
+   group by e.user_id, e.tool_name, e.outcome, e.scope_type, e.scope, e.client, e.kind, e.host, e.correlation_id;
+  assert (select count(*) > 0 and count(*) filter (where memory_count_max is not null) > 0 from usage_events_hourly),
+    '134 AC-2: the one-hour fixture must hold rows, one with a peak';
+  assert (select count(*) = 0 from lorekit_usage_rollup_verify(v_h, v_h + interval '1 hour')),
+    '134 AC-2: a faithful rollup of an hour must verify clean';
+  update usage_events_hourly set result_count = result_count + 1
+   where ctid = (select min(ctid) from usage_events_hourly);
+  assert (select count(*) = 1 from lorekit_usage_rollup_verify(v_h, v_h + interval '1 hour')),
+    '134 AC-2: verify must report a rollup whose records alone differ';
+  delete from usage_events_hourly;
+  insert into usage_events_hourly (bucket, user_id, tool_name, outcome, scope_type, scope, client, kind, host,
+                                   correlation_id, session_kind, event_count, result_count, duration_ms,
+                                   memory_count_max, first_seen, last_seen)
+  select v_h, e.user_id, e.tool_name, e.outcome, e.scope_type, e.scope, e.client, e.kind, e.host,
+         e.correlation_id, max(e.session_kind), count(*), coalesce(sum(e.result_count), 0),
+         coalesce(sum(e.duration_ms), 0) + 1, max(e.memory_count), min(e.created_at), max(e.created_at)
+    from usage_events e
+   where e.created_at >= v_h and e.created_at < v_h + interval '1 hour'
+   group by e.user_id, e.tool_name, e.outcome, e.scope_type, e.scope, e.client, e.kind, e.host, e.correlation_id;
+  assert (select count(*) > 0 from lorekit_usage_rollup_verify(v_h, v_h + interval '1 hour')),
+    '134 AC-2: verify must report a rollup whose duration alone differs';
+  delete from usage_events_hourly;
+  insert into usage_events_hourly (bucket, user_id, tool_name, outcome, scope_type, scope, client, kind, host,
+                                   correlation_id, session_kind, event_count, result_count, duration_ms,
+                                   memory_count_max, first_seen, last_seen)
+  select v_h, e.user_id, e.tool_name, e.outcome, e.scope_type, e.scope, e.client, e.kind, e.host,
+         e.correlation_id, max(e.session_kind), count(*), coalesce(sum(e.result_count), 0),
+         coalesce(sum(e.duration_ms), 0), max(e.memory_count) + 1, min(e.created_at), max(e.created_at)
+    from usage_events e
+   where e.created_at >= v_h and e.created_at < v_h + interval '1 hour'
+   group by e.user_id, e.tool_name, e.outcome, e.scope_type, e.scope, e.client, e.kind, e.host, e.correlation_id;
+  assert (select count(*) > 0 from lorekit_usage_rollup_verify(v_h, v_h + interval '1 hour')),
+    '134 AC-2: verify must report a rollup whose peak alone differs';
+  delete from usage_events_hourly;
+
   -- AC-3 + AC-1: roll the backlog up in chunks of thirty days; at every step the readers
   -- return what they returned with every row raw.
   v_i := 0;
@@ -13345,6 +13392,14 @@ begin
     format('134 AC-4: 500 unique correlation ids in one hour must keep 50 ids and one folded row, got %s ids in %s rows', v_i, v_m);
   assert (select event_count = 450 from usage_events_hourly where user_id = v_u4 and correlation_id is null),
     '134 AC-4: the 450 events past the cap must fold into one uncorrelated row';
+
+  -- AC-3: deleting an account keeps its history in the all-users totals (like usage_events, 00034).
+  select coalesce(sum(event_count), 0) into v_n from lorekit_usage_stats(null, null, null);
+  delete from auth.users where id = v_u5;
+  delete from auth.users where id = v_u4;
+  select coalesce(sum(event_count), 0) into v_m from lorekit_usage_stats(null, null, null);
+  assert v_n = v_m and (select count(*) = 0 from usage_events_hourly where user_id in (v_u4, v_u5)),
+    format('134 AC-3: an account delete must not drop rolled history from the all-users total (%s then %s)', v_n, v_m);
 
   -- AC-6: nothing here is reachable from the API roles; the job and the check are service-role only.
   assert not has_table_privilege('anon', 'usage_events_hourly', 'select')

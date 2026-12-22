@@ -424,7 +424,11 @@ row of history costs instead of how long it is kept.
   nothing is deleted and `cron.job_run_details` shows the failure. Per user and hour only
   the 50 busiest correlation ids keep their id (the rest count under "no correlation"),
   so a client that mints a unique id per call cannot grow the rollup with its calls.
-  Both functions are service-role only.
+  Both functions are service-role only. A chunk holds SHARE ROW EXCLUSIVE on `usage_events`
+  (inserts wait, reads do not; about 100 ms for a week of backlog) so every row it builds,
+  verifies and deletes is committed and visible to all three steps. A writer that backdates
+  `created_at` behind the watermark is invisible to readers, so none may (production stamps
+  `now()`; the preview seed must not write rows older than 7 days after a job run).
 - **Backfill.** The migration moves no data and changes no reader's answer. The job
   clears the backlog itself, a week per call, so the existing ~83 days take about twelve
   calls (three days at six hours apart, or run `select lorekit_usage_rollup_run();` by hand).

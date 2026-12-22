@@ -30024,8 +30024,17 @@ on conflict (version) do nothing;
 -- days. A reader never needs an individual event beyond 7 days; an operator's
 -- ad-hoc per-event query does.
 --
--- LOCK WINDOW. Creates new tables, one view and replaces functions only; no lock is
--- taken on `usage_events` and no row is touched. `create or replace function` does
+-- LATE ROWS. A raw row whose created_at is older than purged_through is invisible to
+-- every reader and never rolled up. Production writers stamp now(), so they cannot
+-- produce one; a backdated writer (the preview seed) must not write behind the
+-- watermark. Inside one job chunk this cannot happen either: the job takes SHARE ROW
+-- EXCLUSIVE on usage_events (blocks inserts, not reads) before it builds, so every
+-- row of the chunk is committed and visible to build, verify and delete alike.
+--
+-- LOCK WINDOW. The migration creates new tables, one view and replaces functions only;
+-- it takes no lock on `usage_events` and touches no row. The JOB holds SHARE ROW
+-- EXCLUSIVE on it for one chunk (about 100 ms for a 7-day backlog chunk, milliseconds
+-- once caught up), under a 5 s lock_timeout so a stuck writer fails the run, not the app. `create or replace function` does
 -- not change a grant, so every reader keeps the grants it had.
 --
 -- UNDO: `select cron.unschedule('lorekit-rollup-usage-events')` stops the job; the
@@ -30036,7 +30045,7 @@ set local lock_timeout = '5s';
 -- ── 1. the rollup ────────────────────────────────────────────────────────
 create table if not exists usage_events_hourly (
   bucket           timestamptz not null,   -- UTC hour start
-  user_id          uuid references auth.users on delete cascade,
+  user_id          uuid references auth.users on delete set null,   -- like usage_events (00034): history survives an account delete, anonymised
   tool_name        text not null,
   outcome          text not null,
   scope_type       text,
@@ -30615,6 +30624,11 @@ declare
   v_expired  bigint := 0;
   v_bad      bigint;
 begin
+  -- Writers (ROW EXCLUSIVE) wait here, so every row of the chunk is committed before
+  -- the build reads it and none can commit between build, verify and delete. A stuck
+  -- writer fails this run after 5 s and the next run retries.
+  set local lock_timeout = '5s';
+  lock table usage_events in share row exclusive mode;
   -- One run at a time: a second caller waits here and then finds an empty range.
   select * into v_state from usage_rollup_state where id for update;
 
