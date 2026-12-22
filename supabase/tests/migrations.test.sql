@@ -2876,10 +2876,11 @@ $$;
 -- ── 60c. Read-hiding is the read TOOLS' job, not RLS ────────────────────────
 -- The article's most-wanted assertion: an archived or expired row is absent
 -- from what a read returns. The crucial subtlety is WHERE that hiding happens.
--- `memories` has TWO permissive SELECT policies — `rls_read` (archived_at is
--- null) AND `rls_read_archived` (archived_at is NOT null, for the dashboard
--- Archive tab, 00003/00015) — and permissive policies OR, so an OWNER's plain
--- SELECT returns BOTH active and archived rows. Expiry is not in RLS at all.
+-- `memories` has ONE SELECT policy, `rls_read`, and it does not mention
+-- `archived_at` (00003/00015 split it into an active and an archived policy that
+-- were the same predicate; 00131 folded them), so an OWNER's plain SELECT
+-- returns BOTH active and archived rows (the dashboard Archive tab). Expiry is
+-- not in RLS at all.
 -- What actually hides archived AND expired rows from a read is the query-layer
 -- predicate the read tools apply together — read.ts/list.ts/search.ts:
 --   .is('archived_at', null).or('expires_at.is.null,expires_at.gt.now()')
@@ -2930,7 +2931,7 @@ begin
   assert v_expired_tool = 0,
     'read-hiding: the read tools'' (expires_at is null or expires_at > now()) filter must exclude an expired row';
   assert v_archived_raw_rls = 1,
-    'read-hiding: raw RLS exposes an owner''s archived row (rls_read_archived) — the tool filter, not RLS, is what hides it';
+    'read-hiding: raw RLS exposes an owner''s archived row (rls_read) — the tool filter, not RLS, is what hides it';
   assert v_expired_raw_rls = 1,
     'read-hiding: expiry is app-layer, so raw RLS still returns an expired row — the tool filter, not RLS, is what hides it';
 end;
@@ -12808,6 +12809,71 @@ begin
     '130 AC-3: anon must not execute lorekit_schedule_maintenance';
   assert not has_function_privilege('authenticated', 'lorekit_schedule_maintenance()', 'execute'),
     '130 AC-3: authenticated must not execute lorekit_schedule_maintenance';
+end;
+$$;
+
+-- ── 131. RLS policies evaluate auth.<fn>() once per statement; memories has one SELECT policy (00131) ──
+-- 00131 wraps every `auth.uid()` / `auth.role()` / `auth.jwt()` in a policy as
+-- `(select auth.<fn>())` (an InitPlan, evaluated once per statement instead of
+-- once per row) and folds `rls_read` + `rls_read_archived` into `rls_read`.
+-- Visibility must not move: the owner still sees their archived rows, an org
+-- member still sees the org's, and a stranger sees neither.
+do $$
+declare
+  v_a1  uuid := '00000000-0000-0000-0000-0000000000a1';
+  v_a2  uuid := '00000000-0000-0000-0000-0000000000a2';
+  v_org uuid := '00000000-0000-0000-0000-00000000c131';
+  v_bare text;
+  v_n_a1 int; v_n_a2 int; v_n_org_archived_a1 int;
+begin
+  -- (a) no policy calls an auth function bare. `pg_get_expr` prints the wrapped
+  -- form as `( SELECT auth.uid() AS uid)`; whatever `auth.` is left after
+  -- removing those is a per-row call.
+  select string_agg(tablename || '.' || policyname, ', ') into v_bare
+    from pg_policies
+   where schemaname = 'public'
+     and regexp_replace(coalesce(qual, '') || ' ' || coalesce(with_check, ''),
+                        '\( SELECT auth\.[a-z_]+\(\) AS [a-z_]+\)', '', 'g') ~ 'auth\.';
+  assert v_bare is null,
+    format('131 AC-1: policies still call auth.<fn>() per row (wrap them in (select ...)): %s', v_bare);
+
+  -- (b) the memories SELECT policies are one, and it is not split on archived_at.
+  assert (select count(*) from pg_policies
+           where schemaname = 'public' and tablename = 'memories' and cmd = 'SELECT') = 1,
+    '131 AC-2: memories must have exactly one SELECT policy';
+  assert not exists (select 1 from pg_policies
+                      where schemaname = 'public' and tablename = 'memories'
+                        and policyname = 'rls_read_archived'),
+    '131 AC-2: rls_read_archived must be gone';
+  assert not exists (select 1 from pg_policies
+                      where schemaname = 'public' and tablename = 'memories'
+                        and policyname = 'rls_read' and qual like '%archived_at%'),
+    '131 AC-2: rls_read must not depend on archived_at';
+
+  -- (c) visibility, through the folded policy.
+  insert into orgs (id, slug, name, created_by) values (v_org, 'rls-131', 'RLS 131', v_a2);
+  insert into org_members (org_id, user_id, role) values (v_org, v_a2, 'member')
+    on conflict do nothing;
+  insert into memories (user_id, org_id, scope, key, value, archived_at) values
+    (v_a1, null,  'project::rls-131', 't131-a1-active',   'x', null),
+    (v_a1, null,  'project::rls-131', 't131-a1-archived', 'x', now()),
+    (null, v_org, 'project::rls-131', 't131-org-archived','x', now());
+
+  set local role authenticated;
+  perform set_config('request.jwt.claims', format('{"sub":"%s","role":"authenticated"}', v_a1), true);
+  select count(*) into v_n_a1 from memories where key like 't131-%';
+  select count(*) into v_n_org_archived_a1 from memories where key = 't131-org-archived';
+  perform set_config('request.jwt.claims', format('{"sub":"%s","role":"authenticated"}', v_a2), true);
+  select count(*) into v_n_a2 from memories where key like 't131-%';
+  reset role;
+  perform set_config('request.jwt.claims', '', true);
+
+  assert v_n_a1 = 2,
+    format('131 AC-3: the owner must see their active AND archived rows and nothing else, got %s', v_n_a1);
+  assert v_n_org_archived_a1 = 0,
+    '131 AC-3: a non-member must not see an org''s archived row';
+  assert v_n_a2 = 1,
+    format('131 AC-3: an org member must see exactly the org''s archived row, got %s', v_n_a2);
 end;
 $$;
 

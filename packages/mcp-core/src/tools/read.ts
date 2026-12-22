@@ -58,7 +58,7 @@ export async function read(db: SupabaseClient, raw: unknown): Promise<ReadResult
         .eq('key', input.key)
         // Filter out archived and expired rows — both are the query layer's
         // job, not RLS's. An owner's archived rows stay visible through the
-        // rls_read_archived policy (see migrations.test.sql §60c), and RLS is
+        // rls_read policy (see migrations.test.sql §60c), and RLS is
         // not expiry-aware, so this tool applies both filters itself.
         .is('archived_at', null)
         .or('expires_at.is.null,expires_at.gt.now()');
