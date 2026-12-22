@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.82.1](https://github.com/mthines/lorekit/compare/cli-v1.82.0...cli-v1.82.1) (2026-12-22)
+
+
+### Performance
+
+* **edge:** make GET /memories a conditional GET (weak ETag, 304) ([#791](https://github.com/mthines/lorekit/issues/791)) ([06c575c](https://github.com/mthines/lorekit/commit/06c575c74d9dc192a81681e54f3f4c540b4ef282))
+
 ## [1.82.0](https://github.com/mthines/lorekit/compare/cli-v1.81.0...cli-v1.82.0) (2026-12-21)
 
 
