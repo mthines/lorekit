@@ -10,15 +10,22 @@ begin
     assert not has_function_privilege('authenticated', routine, 'execute'), format('authenticated can execute %s', routine);
     assert has_function_privilege('service_role', routine, 'execute'), format('service_role cannot execute %s', routine);
   end loop;
+  assert has_function_privilege('anon', 'public.lorekit_blog_like(text,integer)', 'execute'),
+    'anonymous blog likes must keep EXECUTE';
+end;
+$$;
+
+-- The sealed witness always supplies this flag and loads real pg_cron.
+-- The Supabase CLI integration stack does not install pg_cron.
+\if :{?check_scheduled_role}
+do $$ begin
   assert exists (
     select 1 from cron.job
     where jobname = 'lorekit-purge-rate-limit-counters'
       and has_function_privilege(username, 'public.lorekit_purge_rate_limit_counters(interval)', 'execute')
   ), 'the scheduled purge must keep EXECUTE';
-  assert has_function_privilege('anon', 'public.lorekit_blog_like(text,integer)', 'execute'),
-    'anonymous blog likes must keep EXECUTE';
-end;
-$$;
+end $$;
+\endif
 
 -- Exercise the real service-role caller with disposable data, then undo it.
 savepoint internal_routine_grants_fixture;

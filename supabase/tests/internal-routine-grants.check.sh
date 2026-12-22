@@ -33,7 +33,9 @@ for file in supabase/migrations/[0-9]*.sql; do
   sql -1 -f "$file" >/dev/null
 done
 
-test_sql=supabase/tests/internal-routine-grants.sql
+check_grants() {
+  sql -1 -v check_scheduled_role=true -f supabase/tests/internal-routine-grants.sql
+}
 if [[ ${1:-} == rollback ]]; then
   # Dump the entire fixture, including ACLs, before and after the rollback.
   dump() {
@@ -41,7 +43,7 @@ if [[ ${1:-} == rollback ]]; then
   }
   dump > "$scratch/before.sql"
   sql -1 -f "$migration"
-  sql -1 -f "$test_sql"
+  check_grants
   sql -1 -f "$ROLLBACK_PLAN"
   dump > "$scratch/rolled-back.sql"
   # Restored grants can appear in a different order in pg_dump output.
@@ -49,9 +51,9 @@ if [[ ${1:-} == rollback ]]; then
   diff -u <(grep '^GRANT ' "$scratch/before.sql" | LC_ALL=C sort) \
     <(grep '^GRANT ' "$scratch/rolled-back.sql" | LC_ALL=C sort)
   sql -1 -f "$migration"
-  sql -1 -f "$test_sql"
+  check_grants
 else
   # Before 00136 exists, run the same assertions against the base privileges.
   if [[ -f "$migration" ]]; then sql -1 -f "$migration"; fi
-  sql -1 -f "$test_sql"
+  check_grants
 fi
