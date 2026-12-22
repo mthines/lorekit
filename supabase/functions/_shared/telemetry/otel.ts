@@ -824,7 +824,8 @@ export async function traceRequest<T extends Response>(
     // (`span.error('Unhandled: …', errorTypeOf(e))`) keeps it.
     if (response.status >= 500) span.setErrorTypeIfAbsent(String(response.status));
     // A conditional GET names its outcome on the root span: `not_modified` for a
-    // 304, `modified` for a 200 that answered a validator. Absent otherwise, so
+    // 304, `modified` for a 200 that answered a validator and issued its own ETag
+    // (a route with no ETag ignores If-None-Match). Absent otherwise, so
     // the series counts exactly the requests that revalidated — the ones whose
     // `http.response.body.size` is the egress a 304 saved.
     const validation = cacheValidationOf(req.method, response.status, req.headers.get('If-None-Match'), response.headers.has('ETag'));
