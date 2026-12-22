@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mthines/agent-skills/main/skills/workflow/atelier/atelier.schema.json
+#
+# .agents/aw/atelier.yml — written by `/atelier setup` (scripts/config.mjs --setup).
+# Every key except version is optional; a missing key uses the skill's defaults, which ship with no person.
+# Add checks and human rules here. Re-running setup adds keys it detects and never removes or rewrites yours.
+version: 1
+autonomy: auto
+stages:
+  merge:
+    flags: true
+    approval:
+      wait_for: []
+    rollback:
+      test: bash supabase/tests/internal-routine-grants.check.sh rollback
+checks: []
+human: []
+adapters:
+  build: aw
+  verify: aw-verify
