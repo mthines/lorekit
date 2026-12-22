@@ -165,6 +165,15 @@ export function generateSpec(baseUrl = 'https://pqokxlhvnosogizsjztg.supabase.co
 
   const security = [{ [bearerAuth.name]: [] }];
 
+  // The three usage readers share one history model (migration 00134).
+  const usageHistoryNote =
+    '\n\nHistory: the last 7 days are read from individual events; older history is read from ' +
+    'hourly aggregates (`usage_events_hourly`, migration 00134) that are kept for 200 days. ' +
+    'Totals and series are identical either way. The one approximation is for a window that ' +
+    'reaches back past 7 days: the UTC hour containing its old edge is attributed whole to the ' +
+    'older side, by at most one hour, and an equal-length comparison window never counts an ' +
+    'event twice. A `since` older than 200 days returns what remains.';
+
   const errorResponse = {
     description: 'Error',
     content: { 'application/json': { schema: ErrorResponseSchema } },
@@ -449,7 +458,7 @@ export function generateSpec(baseUrl = 'https://pqokxlhvnosogizsjztg.supabase.co
       '(one exact scope+key — an agent deliberately opening a specific lesson); `\'bulk\'` is ' +
       '`memory.list`/`memory.search`/`memory.list_archived` (every row a listing call returned, ' +
       'e.g. a session-start hook injecting lessons). Retrieved + opened sum to the same total this ' +
-      'endpoint always returned — the split refines the series, it does not change it.',
+      'endpoint always returned — the split refines the series, it does not change it.' + usageHistoryNote,
     security, request: { query: ReadActivityQuerySchema },
     responses: {
       200: { description: 'Read-activity buckets', content: { 'application/json': { schema: ReadActivityResponseSchema } } },
@@ -613,7 +622,7 @@ export function generateSpec(baseUrl = 'https://pqokxlhvnosogizsjztg.supabase.co
       '`summary.peak_memory_count` (migration 00081) is the highest active-memory-count snapshot ' +
       'taken on a write event in this window — "how full WAS this account", distinct from the ' +
       '`/settings/plan` page\'s existing LIVE count. `null` when the window has no write events. ' +
-      'No plan limit accompanies it; pair it with your own limit reading.',
+      'No plan limit accompanies it; pair it with your own limit reading.' + usageHistoryNote,
     security, request: { query: UsageStatsQuerySchema },
     responses: {
       200: { description: 'Usage statistics', content: { 'application/json': { schema: UsageStatsResponseSchema } } },
@@ -634,7 +643,7 @@ export function generateSpec(baseUrl = 'https://pqokxlhvnosogizsjztg.supabase.co
       'scopes touched, and total duration.\n\n' +
       'Keyset-paginated (`cursor`/`next_cursor`), never OFFSET. `range` echoes the window actually ' +
       'queried — an unbounded request is narrowed to 90 days server-side and captioned here rather ' +
-      'than silently answering less than "all time" implies.',
+      'than silently answering less than "all time" implies.' + usageHistoryNote,
     security, request: { query: UsageRunsQuerySchema },
     responses: {
       200: { description: 'Runs page', content: { 'application/json': { schema: UsageRunsResponseSchema } } },

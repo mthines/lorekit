@@ -991,10 +991,12 @@ The per-token limits are counted per API token, on REST and MCP alike, so one
 polling script cannot spend another token's budget. A daily refusal clears at
 00:00 UTC (its `Retry-After` says when); poll less often or cache instead of retrying.
 
-Telemetry is bounded too. `GET /memories/usage` and `/memories/read-activity` read usage events,
-kept **90 days**, so `period=all` means the last 90 days. `GET /memories/utility`'s `cost` sums a
-daily read rollup kept **35 days**, so a `since` older than that returns only what remains. The
-audit log is not purged.
+Telemetry is bounded too. `GET /memories/usage`, `/memories/usage/runs` and `/memories/read-activity` read
+usage events: the last **7 days** as individual events, older history as hourly aggregates
+(`usage_events_hourly`) kept **200 days**, so `period=all` means the last 200 days. Totals are the same
+either way; for a window reaching past 7 days the UTC hour containing its old edge is counted whole on the
+older side (at most one hour). `GET /memories/utility`'s `cost` sums a daily read rollup kept **35 days**,
+so a `since` older than that returns only what remains. The audit log is not purged.
 
 ## How failures come back
 

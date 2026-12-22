@@ -728,7 +728,7 @@ select tool_name,
 | `memory_count` | `integer` | Active memories at write time (write path only, future use) |
 | `created_at` | `timestamptz` | Event timestamp |
 
-Rows are retained for **90 days** and purged daily (02:00 UTC) by `lorekit_purge_old_usage_events()`. 90 days is the longest window a reader queries (Insights' 90d preset), so it is a floor, not a tunable: see [limits.md](./limits.md#data-retention).
+Raw rows are kept for **7 days**. `lorekit_usage_rollup_run()` (every six hours, 00134) then folds older rows into `usage_events_hourly`, one row per distinct hour, user, tool, outcome, scope, client, kind, host and correlation id, kept 200 days, and deletes the raw rows only after `lorekit_usage_rollup_verify` finds the rollup equal to them. Every reader reads both through the `usage_events_all` view and gets the same answer; per-event SQL older than 7 days has to read the rollup. `lorekit_purge_old_usage_events()` (daily, 02:00 UTC) stays as a 90-day backstop. See [limits.md](./limits.md#the-usage_events-rollup).
 Users can read their own rows (self-service "my usage" view via RLS).
 
 ---

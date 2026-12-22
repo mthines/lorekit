@@ -609,6 +609,84 @@ export type Database = {
           },
         ]
       }
+      usage_events_hourly: {
+        Row: {
+          bucket: string
+          client: string | null
+          correlation_id: string | null
+          duration_ms: number
+          event_count: number
+          first_seen: string
+          host: string | null
+          kind: string | null
+          last_seen: string
+          memory_count_max: number | null
+          outcome: string
+          result_count: number
+          scope: string | null
+          scope_type: string | null
+          session_kind: string | null
+          tool_name: string
+          user_id: string | null
+        }
+        Insert: {
+          bucket: string
+          client?: string | null
+          correlation_id?: string | null
+          duration_ms?: number
+          event_count: number
+          first_seen: string
+          host?: string | null
+          kind?: string | null
+          last_seen: string
+          memory_count_max?: number | null
+          outcome: string
+          result_count?: number
+          scope?: string | null
+          scope_type?: string | null
+          session_kind?: string | null
+          tool_name: string
+          user_id?: string | null
+        }
+        Update: {
+          bucket?: string
+          client?: string | null
+          correlation_id?: string | null
+          duration_ms?: number
+          event_count?: number
+          first_seen?: string
+          host?: string | null
+          kind?: string | null
+          last_seen?: string
+          memory_count_max?: number | null
+          outcome?: string
+          result_count?: number
+          scope?: string | null
+          scope_type?: string | null
+          session_kind?: string | null
+          tool_name?: string
+          user_id?: string | null
+        }
+        Relationships: []
+      }
+      usage_rollup_state: {
+        Row: {
+          id: boolean
+          purged_through: string
+          rolled_through: string
+        }
+        Insert: {
+          id?: boolean
+          purged_through?: string
+          rolled_through?: string
+        }
+        Update: {
+          id?: boolean
+          purged_through?: string
+          rolled_through?: string
+        }
+        Relationships: []
+      }
       user_limits: {
         Row: {
           created_at: string
@@ -836,7 +914,28 @@ export type Database = {
       }
     }
     Views: {
-      [_ in never]: never
+      usage_events_all: {
+        Row: {
+          at: string | null
+          client: string | null
+          correlation_id: string | null
+          duration_ms: number | null
+          event_count: number | null
+          first_seen: string | null
+          host: string | null
+          kind: string | null
+          last_seen: string | null
+          memory_count_max: number | null
+          outcome: string | null
+          result_count: number | null
+          scope: string | null
+          scope_type: string | null
+          session_kind: string | null
+          tool_name: string | null
+          user_id: string | null
+        }
+        Relationships: []
+      }
     }
     Functions: {
       archive_memory: {
@@ -1309,6 +1408,36 @@ export type Database = {
       lorekit_scope_unbind: {
         Args: { p_org_id: string; p_scope: string }
         Returns: undefined
+      }
+      lorekit_usage_rollup_run: {
+        Args: {
+          p_keep?: string
+          p_max_hours?: number
+          p_rollup_keep?: string
+        }
+        Returns: Json
+      }
+      lorekit_usage_rollup_verify: {
+        Args: { p_from: string; p_to: string }
+        Returns: {
+          bucket: string
+          client: string | null
+          host: string | null
+          kind: string | null
+          outcome: string
+          raw_duration_ms: number
+          raw_events: number
+          raw_peak: number | null
+          raw_records: number
+          rollup_duration_ms: number
+          rollup_events: number
+          rollup_peak: number | null
+          rollup_records: number
+          scope: string | null
+          scope_type: string | null
+          tool_name: string
+          user_id: string | null
+        }[]
       }
       memory_delete: {
         Args: {

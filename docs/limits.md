@@ -362,7 +362,7 @@ either changes.
 
 ## Data retention
 
-Three append-only tables grow with traffic and are not capped per user. The free
+Four append-only tables grow with traffic and are not capped per user. The free
 Supabase tier caps the whole database at 500 MB, so each has a retention, and
 each retention is the **longest window a shipped reader actually queries**, never
 shorter. A purge that drops rows a dashboard, API or CLI reader still asks for
@@ -370,7 +370,8 @@ makes a number disagree with the window its caption names.
 
 | Table | Retention | Purge | Longest reader window (why) |
 |-------|-----------|-------|------------------------------|
-| `usage_events` | 90 days | `lorekit_purge_old_usage_events()`, daily 02:00 UTC (`lorekit-purge-old-usage-events`) | Insights' longest preset is 90d, and its delta reads the equal-length window before it, so shipped readers reach back 180 days; the Explorer's custom range has no ceiling. 90 days is the floor, and it is not raised to 180 because that doubles the table. |
+| `usage_events` | 7 days raw, then an hourly rollup | `lorekit_usage_rollup_run()` every six hours at :05 (`lorekit-rollup-usage-events`, 00134); `lorekit_purge_old_usage_events()` daily 02:00 UTC (`lorekit-purge-old-usage-events`) stays as a 90-day backstop | No reader needs an individual event older than 7 days: every aggregate is additive and survives in the rollup. See [The `usage_events` rollup](#the-usage_events-rollup). |
+| `usage_events_hourly` | 200 days | the same job | The longest window a reader asks for: Insights' 90d preset plus its equal-length comparison window is 180 days, and the read-activity and activity routes default to 200. |
 | `memory_read_daily` | 35 days | `lorekit_purge_old_memory_read_daily()`, daily 02:15 UTC (`lorekit-purge-old-memory-read-daily`, 00132) | One reader, `lorekit_memory_delivery_cost`, called with a 30-day `since` at day grain: it can read back to today - 31. 35 days adds four days of slack. |
 | `audit_log` | none | none | Its default dashboard view is "All time" and it is documented as an append-only record (`docs/architecture.md`, 00010). No documented requirement permits deleting it, so it is left alone. |
 
@@ -388,6 +389,71 @@ delete: it copies the rows it keeps, truncates the table and re-inserts them. A
 because the tuples that transaction just deleted still count as recently dead. The
 daily purges after that keep the table at a steady size, so no further rewrite is
 needed.
+
+### The `usage_events` rollup
+
+`usage_events` is the one table whose size follows **call volume**: one automated
+client reached 17.5k rows a day (the long-run average is 2.1k), and 90 days of
+that is ~1.58M rows, ~775 MB, more than the whole 500 MB cap. No retention at or
+above the readers' 180-day reach can fix that, so migration 00134 changes what a
+row of history costs instead of how long it is kept.
+
+- **Raw rows keep 7 days.** Older history lives in `usage_events_hourly`: one row per
+  distinct (UTC hour, user, tool, outcome, scope type, scope, client, kind, host,
+  correlation id) with the counts, record and duration sums, peak `memory_count`,
+  `session_kind` and first/last-seen times. A busier client adds counts to a row, not
+  rows, so the rollup follows the number of distinct tuples, not events. It is kept
+  200 days.
+- **Every reader reads one view**, `usage_events_all` (the raw tail plus the rollup):
+  `lorekit_usage_stats` (`GET /memories/usage`, including the per-run drill-down),
+  `lorekit_read_activity` (hour and day buckets), `lorekit_usage_memory_count_peak`,
+  `lorekit_usage_runs` and the run's `session_kind` in `lorekit_memory_neighbours`.
+  Their signatures and answers do not change. No reader needs a per-event row, because
+  runs are group-bys over the correlation id the rollup keeps. A COUNT still describes
+  the rows its LIST returns: the run list and the drill-down read the same view.
+- **Exact inside the raw tail, hour-accurate outside it.** A rollup hour belongs to the
+  window that contains its start, so a window and its equal-length comparison window
+  partition exactly and nothing is counted twice. The only approximation: for a window
+  that reaches back past 7 days, the hour containing its old edge goes whole to the
+  older side, by at most one hour. A `since` older than 200 days returns what remains.
+- **The job builds, verifies, then deletes.** `lorekit_usage_rollup_run(keep, rollup_keep,
+  max_hours)` rolls raw rows older than `keep` into the rollup in chunks of at most
+  `max_hours` (168), runs `lorekit_usage_rollup_verify` over the chunk (events, records,
+  duration and peak must match the raw rows exactly, per hour and dimension), and only
+  then deletes that chunk's raw rows and advances the watermark. A mismatch raises, so
+  nothing is deleted and `cron.job_run_details` shows the failure. Per user and hour only
+  the 50 busiest correlation ids keep their id (the rest count under "no correlation"),
+  so a client that mints a unique id per call cannot grow the rollup with its calls.
+  Both functions are service-role only. A chunk holds SHARE ROW EXCLUSIVE on `usage_events`
+  (inserts wait, reads do not; about 100 ms for a week of backlog) so every row it builds,
+  verifies and deletes is committed and visible to all three steps. A writer that backdates
+  `created_at` behind the watermark is invisible to readers, so none may (production stamps
+  `now()`; the preview seed must not write rows older than 7 days after a job run).
+- **Backfill.** The migration moves no data and changes no reader's answer. The job
+  clears the backlog itself, a week per call, so the existing ~83 days take about twelve
+  calls (three days at six hours apart, or run `select lorekit_usage_rollup_run();` by hand).
+  `select * from lorekit_usage_rollup_verify(<from>, <to>)` shows the equality check on
+  its own at any time (no rows = equal) and
+  `node supabase/tests/run-migrations-section.mjs 134` proves readers return identical
+  answers before and after.
+- **Space.** Deleting rows stops the table growing at once, but the 500 MB gauge counts
+  `pg_database_size`, and only a rewrite returns the file's space. Migrations must not
+  rewrite `usage_events` (`supabase/migrations/REVIEW.md`), so once the backlog is gone a
+  person runs `vacuum full usage_events;` one time (ACCESS EXCLUSIVE for about a second on
+  the ~80k live rows).
+
+| `usage_events` | rows | size | note |
+|---|---|---|---|
+| Before (production, 2026-12-22) | 202,956 | 102.3 MB | 35 MB heap + 67 MB indexes, 90 days, ~504 B a row |
+| After the job and one `vacuum full`, today | 81,806 raw + ~27k rollup | ~48 MB (41 + 7) | estimated from those counts and measured per-row sizes; the 7-day tail still holds the heavy days |
+| Same, once the heavy days age out | ~15k raw + ~27k rollup | ~14 MB | at the 2.1k/day average |
+| Steady state at 17.5k events/day | 122k raw + ~84k rollup (200 days) | ~82 MB | raw 90 days would be 1.58M rows, ~775 MB |
+
+Measured on production: 121,150 rows older than 7 days become 25,154 rollup rows (4.8x);
+the last four full days, one heavy client, were 63,597 events in 968 rollup rows (66x).
+A scratch-PG16 run on a production-shaped dataset (198.8k rows) went from 78.8 MB to
+24.0 MB raw + 5.2 MB rollup. The rollup grows by about 300 rows a day on normal traffic
+plus about 120 for the heavy client, so ~20 MB at 200 days, whatever the call volume.
 
 Counters on `memories` (`read_count`, `opened_count`, `last_read_at`) are
 lifetime values, independent of `memory_read_daily`. Purging the rollup never
