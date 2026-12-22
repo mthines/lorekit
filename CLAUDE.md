@@ -226,6 +226,8 @@ Each step's full procedure lives in its own skill (`polish`, `create-pr`, `revie
 
 **Who may undraft and merge — `/atelier` decides, not this file.** Outside `/atelier` (the five steps run by hand), the agent does **not** flip the draft flag: undrafting stays a human decision. Under `/atelier`, the skill owns the human-in-the-loop line. It undrafts (Ready) and squash-merges (Merge) only when its own scripted gates pass — fresh green CI at the head (`ci-ran.mjs`), `merge-gate.mjs`, a `deployment-verify:v1` contract naming the feature flag for a user-visible change, every required companion run — and otherwise records `hold`/`refuse`/`failed` and stops with `Needs you:`. Atelier never flips a flag or runs `deployment-verify`; a human or `/deployment-verify` rolls the flag out after the merge. Do not bypass an atelier gate, and do not add a second approval step on top of it: the gates are the loop's human checkpoints (`--keep-draft` holds the PR as a draft for a human).
 
+**Production receipt:** In `/atelier` Deliver, omit the `CHECK_RESULT: production-receipt skip` line from the PR's Deliver reason and `Degraded:`. The check proved nothing deployed, so leave the normal Deliver result unchanged. For a passed receipt, add its line to the existing Deliver reason. Report unconfirmed evidence under `Degraded:`. Never post a separate receipt comment.
+
 ### Summary table
 
 | Step | Action | Who triggers |
