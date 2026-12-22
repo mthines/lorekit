@@ -500,7 +500,9 @@ export function generateSpec(baseUrl = 'https://pqokxlhvnosogizsjztg.supabase.co
       '**Two windows, and both are reported.** `census` counts the LIFETIME counters on ' +
       '`memories` — the same two columns a per-lesson chip reads, so a card and the grid cannot ' +
       'disagree — while `cost` sums `memory_read_daily` over `[since, until)`, the only source ' +
-      'that can be windowed at all. Caption each; do not present one as the other.\n\n' +
+      'that can be windowed at all. Caption each; do not present one as the other. The daily rollup ' +
+      'is retained **35 days** (migration 00132), so a `since` older than 35 days, or none, sums only ' +
+      'the days that remain; the dashboard asks for 30.\n\n' +
       '`cost.delivered_tokens` is ESTIMATED at four characters per token, not tokenized — the ' +
       'figure is an order of magnitude for a headline, and any surface rendering it must say so. ' +
       '`counting_since` is the date read counting started: a `0` means "not delivered since that ' +

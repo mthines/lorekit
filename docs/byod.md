@@ -36,7 +36,8 @@ Create a project at [supabase.com](https://supabase.com). Note its URL and API
 keys (**Project Settings → API**) and its database connection string
 (**Connect**). Enable the `pg_cron` extension (**Database → Extensions**)
 before applying the schema: the purge jobs are scheduled only when it is
-already enabled.
+already enabled (enable it later and run `select lorekit_schedule_maintenance();`
+to schedule them; it is idempotent).
 
 ### 2. Apply the LoreKit schema
 

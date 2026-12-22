@@ -728,7 +728,7 @@ select tool_name,
 | `memory_count` | `integer` | Active memories at write time (write path only, future use) |
 | `created_at` | `timestamptz` | Event timestamp |
 
-Rows are retained for **90 days** and purged weekly by `lorekit_purge_old_usage_events()`.
+Rows are retained for **90 days** and purged daily (02:00 UTC) by `lorekit_purge_old_usage_events()`. 90 days is the longest window a reader queries (Insights' 90d preset), so it is a floor, not a tunable: see [limits.md](./limits.md#data-retention).
 Users can read their own rows (self-service "my usage" view via RLS).
 
 ---

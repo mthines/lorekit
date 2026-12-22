@@ -787,7 +787,10 @@ give a page whose headline and grid silently describe different periods. The cos
 **half-open `[since, until)`**, the same asymmetry `/activity` and `/read-activity` use, so two
 adjacent windows partition the reads instead of both claiming the boundary day — at day grain
 that means `until` excludes the whole day it names, and "through right now" is spelled by
-OMITTING it, never by passing `now`.
+OMITTING it, never by passing `now`. The rollup is retained **35 days** (00132's daily purge), so
+the cost window is bounded by that: a `since` older than 35 days, or none, sums what remains, and
+the dashboard's 30-day window (`COST_WINDOW_DAYS`) is why 35 is enough. Raise the window and the
+retention in `lorekit_purge_old_memory_read_daily` moves with it.
 
 **`delivered_tokens` is an ESTIMATE** — body characters ÷ 4, never tokenized — and the share it
 supports measures SELECTION, not influence: a lesson injected at SessionStart is already in

@@ -358,3 +358,36 @@ The Deno module is a **self-contained mirror** of `packages/mcp-core/src/limits/
 (same convention as `_shared/scope/scope.ts` mirroring `mcp-core`'s scope validator)
 — the edge function has no cross-package imports. Keep the two in sync when
 either changes.
+
+## Data retention
+
+Three append-only tables grow with traffic and are not capped per user. The free
+Supabase tier caps the whole database at 500 MB, so each has a retention, and
+each retention is the **longest window a shipped reader actually queries**, never
+shorter. A purge that drops rows a dashboard, API or CLI reader still asks for
+makes a number disagree with the window its caption names.
+
+| Table | Retention | Purge | Longest reader window (why) |
+|-------|-----------|-------|------------------------------|
+| `usage_events` | 90 days | `lorekit_purge_old_usage_events()`, daily 02:00 UTC (`lorekit-purge-old-usage-events`) | Insights' longest preset is 90d, and its delta reads the equal-length window before it, so shipped readers reach back 180 days; the Explorer's custom range has no ceiling. 90 days is the floor, and it is not raised to 180 because that doubles the table. |
+| `memory_read_daily` | 35 days | `lorekit_purge_old_memory_read_daily()`, daily 02:15 UTC (`lorekit-purge-old-memory-read-daily`, 00132) | One reader, `lorekit_memory_delivery_cost`, called with a 30-day `since` at day grain: it can read back to today - 31. 35 days adds four days of slack. |
+| `audit_log` | none | none | Its default dashboard view is "All time" and it is documented as an append-only record (`docs/architecture.md`, 00010). No documented requirement permits deleting it, so it is left alone. |
+
+`lorekit_schedule_maintenance()` (00130, extended by 00132) schedules these jobs
+and the rate-limit counter reaper; it is idempotent and does nothing without
+`pg_cron`. Changing a retention means checking every reader window first: raise
+`COST_WINDOW_DAYS` (`packages/web/src/lib/lore-cost.ts`) or add a longer
+Insights preset and the matching retention must move with it.
+
+Deleting rows does not shrink the database file by itself: dead space is only
+reused by later inserts, and the free-tier gauge counts `pg_database_size`.
+Migration 00132 therefore rewrites `memory_read_daily` for its one-time backlog
+delete: it copies the rows it keeps, truncates the table and re-inserts them. A
+`DELETE` followed by `CLUSTER` in the same transaction would not shrink the file,
+because the tuples that transaction just deleted still count as recently dead. The
+daily purges after that keep the table at a steady size, so no further rewrite is
+needed.
+
+Counters on `memories` (`read_count`, `opened_count`, `last_read_at`) are
+lifetime values, independent of `memory_read_daily`. Purging the rollup never
+changes them, and the lore-utility census and per-lesson chips read only them.
