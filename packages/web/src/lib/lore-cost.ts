@@ -27,7 +27,13 @@ import { CHARS_PER_TOKEN_ESTIMATE, type UtilityCost } from '@lorekit/schemas/mem
 
 export { CHARS_PER_TOKEN_ESTIMATE };
 
-/** The cost line's window, in days — "the last 30 days", rolling, not a calendar month. */
+/**
+ * The cost line's window, in days — "the last 30 days", rolling, not a calendar month.
+ *
+ * Its source, `memory_read_daily`, is purged to 35 days (`lorekit_purge_old_memory_read_daily`,
+ * migration 00132: 31 days at day grain plus slack). Raising this constant above 31 without
+ * raising that retention in the same change silently under-reports the cost.
+ */
 export const COST_WINDOW_DAYS = 30;
 
 const HOUR_MS = 3_600_000;
