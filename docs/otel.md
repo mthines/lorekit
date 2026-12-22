@@ -784,6 +784,7 @@ Two attributes answer "which key is polling us, and what does it cost in egress"
 |-----------|---------|--------|
 | `auth.token_id` | `3f6c1a9e-…` | The `api_tokens.id` of the key that authenticated. **The row id only** — never the token or its hash. Stamped on the root span of `mcp` and of every REST function (and on the REST handler span, beside `auth.user_id`, because span metrics cannot join a child to its root). **Omitted**, never empty, for JWT and service-role callers: it exists only for `auth.type = api_key`. Resolved by the `api_tokens` lookup in `supabase/functions/mcp/auth.ts` and `supabase/functions/_shared/api/auth.ts`, which now also select `id`. Guarded by `packages/mcp-core/src/mcp-guards/token-id-attribution.spec.ts` |
 | `http.response.body.size` | `1843` | Bytes of the response body, UTF-8, measured by `traceRequest` on **every** edge root span (`204`/`304` report `0`). **Uncompressed** — what the handler produced; the gateway's compression happens after and is not visible from inside the isolate, so treat it as an upper bound on wire egress. Omitted for a `text/event-stream` response, which is returned unread rather than buffered (no edge function streams today). The pure measurer is `packages/mcp-core/src/telemetry/response-size.ts`, mirrored into `supabase/functions/_shared/telemetry/response-size.ts` |
+| `lorekit.cache.validation` | `not_modified` | Whether a conditional `GET` revalidated, stamped by `traceRequest` on the root span from the request's `If-None-Match` and the response status: `not_modified` for a `304` (whose `http.response.body.size` is `0`), `modified` for a `200` that answered a validator and carries its own `ETag` (the list changed, or the client's tag was stale; a route that issues no `ETag` is never counted). **Absent**, never empty, for a request that sent no validator and for any non-`GET`, so the series counts exactly the requests that revalidated. Bounded: two values. Today only `GET /memories` issues validators. The pure classifier is `cacheValidationOf` in `packages/mcp-core/src/rest/conditional-get.ts`, mirrored into `supabase/functions/_shared/api/conditional-get.ts` |
 
 `auth.user_id` names the account; one account holds many tokens, so it cannot
 tell a runaway key from the others. To find one, in Dash0 group the root spans
@@ -792,6 +793,17 @@ tell a runaway key from the others. To find one, in Dash0 group the root spans
 `select id, name, token_prefix, last_used_at from api_tokens where id = '<uuid>'`
 (or by `user_id` for the account's whole list). Spans recorded before this
 shipped carry no `auth.token_id`.
+
+**How much a conditional GET saves.** `GET /memories` answers an `If-None-Match`
+that names the current list with a body-less `304`. For the client that prompted
+it (one token, ~18,000 `GET /memories` a day at ~466 KB each, ~8 GB/day) a `304`
+turns ~466 KB of `http.response.body.size` into `0`. **Invocations and database
+reads are unchanged**: a `304` is a full edge invocation that runs the same list
+query, so the saving is egress only. A 304 is still a read, so it records the
+same usage event and per-memory read counters as a `200` (`LOREKIT_RECORD_READS=off`
+silences both alike). Measure it by grouping root spans on
+`lorekit.cache.validation` and `auth.token_id`; a token with no `not_modified`
+spans is a client that does not send `If-None-Match`.
 
 ### Root request spans: `http.route` and `error.type`
 

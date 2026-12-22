@@ -123,6 +123,14 @@ A REST write is REAL unless it carries `X-LoreKit-Dry-Run: true`, which validate
 the request without changing anything. The browser console pre-fills that header; curl and SDKs
 do not.
 
+`GET /memories` is a conditional GET. Every `200` carries a weak `ETag` and `Cache-Control: private,
+no-cache`; send it back as `If-None-Match` and an unchanged list is answered `304 Not Modified` with
+no body, which is what a client that polls the list should do. The tag ignores the per-memory read
+counters (`read_count`, `last_read_at`, `opened_count`, `last_opened_at`, `cited_count`,
+`last_cited_at`), so a `304` means the lessons are unchanged but those counters in your copy may lag.
+A `304` saves the download only: it is still a read, counted like a `200`, and costs the same request.
+`POST /memories/list` is never conditional.
+
 ## Tokens
 
 ```

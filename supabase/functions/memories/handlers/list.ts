@@ -23,6 +23,7 @@ import { likeNeedle } from '../../_shared/schemas/filter.ts';
 import { expiringWindow } from '../../_shared/limits/expiring-window.ts';
 import { recordMemoryReads } from '../../_shared/telemetry/memory-reads.ts';
 import { CLIENT_HEADER } from '../../_shared/api/router.ts';
+import { ifNoneMatchMatches, weakListEtag } from '../../_shared/api/conditional-get.ts';
 import { parseUsageClient } from '../../_shared/telemetry/usage-stats.ts';
 import type { DbClient } from '../../_shared/api/auth.ts';
 import type { Tables } from '../../_shared/db/database.types.ts';
@@ -102,6 +103,44 @@ function shapeRpcRow(row: ListRpcRow): Record<string, unknown> {
         ? { id: rest.org_id, name: org_name, slug: org_slug }
         : null,
   });
+}
+
+/**
+ * `Cache-Control` for the conditional list: a private cache (the browser's) may
+ * STORE the page but must revalidate before every reuse. Not `no-store`, which
+ * would forbid the very cache that makes the validator useful; not `max-age`,
+ * which would serve a stale list after an edit without asking.
+ */
+const LIST_CACHE_CONTROL = 'private, no-cache';
+
+/**
+ * Answer `GET /memories` as a conditional GET: a weak ETag on the page, and a
+ * body-less 304 when the caller's `If-None-Match` names it.
+ *
+ * Runs AFTER the visibility-filtered query, so the validator is a hash of rows
+ * this caller may already see and a 304 carries none of them: the entitlement
+ * that gated the body gates the validator too, and two callers who see different
+ * lists get different tags. Only the GET is conditional; `POST /memories/list`
+ * (the dashboard) returns a plain 200 because a browser never revalidates a POST.
+ *
+ * `Vary: Authorization` beside the CORS `Vary: Origin`, because the body depends
+ * on who asks; the headers are set on the 304 too (RFC 9110 §15.4.5), as is
+ * `ETag`, so a cache can refresh its stored copy's validator.
+ */
+async function conditionalPage(
+  req: Request, body: Record<string, unknown>, cors: Record<string, string>,
+): Promise<Response> {
+  const etag = await weakListEtag(body);
+  const headers = {
+    ...cors,
+    ETag: etag,
+    'Cache-Control': LIST_CACHE_CONTROL,
+    Vary: [cors['Vary'], 'Authorization'].filter(Boolean).join(', '),
+  };
+  if (ifNoneMatchMatches(req.headers.get('If-None-Match'), etag)) {
+    return new Response(null, { status: 304, headers });
+  }
+  return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json', ...headers } });
 }
 
 /**
@@ -300,7 +339,8 @@ async function respondWithPage(
   // visibility. The list's own filters and `total` are unchanged — a superseded
   // record still appears, it is only marked.
   const links = await restSupersededBy(db, auth, span, page.entries.map((e) => e.id));
-  const res = ok({ ...page, entries: page.entries.map((e) => withSupersededBy(shapeRpcRow(e), links)), total }, cors);
+  const body = { ...page, entries: page.entries.map((e) => withSupersededBy(shapeRpcRow(e), links)), total };
+  const res = req.method === 'GET' ? await conditionalPage(req, body, cors) : ok(body, cors);
   res.headers.set('X-LoreKit-Result-Count', String(page.entries.length));
   // memory.list is a BULK read (every row a listing call returned) for the
   // per-memory counter (migration 00077) — one statement for the whole page —

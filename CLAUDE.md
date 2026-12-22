@@ -463,3 +463,4 @@ their rationale inline. **Do not relitigate these.**
 - **A tool's `inputSchema` carries NO top-level `oneOf`/`anyOf`/`allOf`** — [rationale](./docs/decisions.md#a-tools-inputschema-carries-no-top-level-oneofanyofallof)
 - **A skill's `metadata.version` must be bumped on any content change, and CI enforces it** — [rationale](./docs/decisions.md#a-skills-metadataversion-must-be-bumped-on-any-content-change-and-ci-enforces-it)
 - **Graded relevance is lexical `ts_rank_cd`, never a vector score** — [rationale](./docs/decisions.md#graded-relevance-is-lexical-ts_rank_cd-never-a-vector-score)
+- **`GET /memories` is a conditional GET: a weak ETag that ignores read counters, and a 304 is still a read** — [rationale](./docs/decisions.md#get-memories-is-a-conditional-get-the-etag-is-weak-and-ignores-read-counters)

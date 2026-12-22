@@ -81,6 +81,7 @@ export const mirrorPairs = [
   { core: 'packages/mcp-core/src/limits/token-rate-limit.ts', edge: 'supabase/functions/_shared/limits/token-rate-limit.ts', driftChecked: true },
   { core: 'packages/mcp-core/src/limits/memory-quota.ts', edge: 'supabase/functions/_shared/limits/memory-quota.ts', driftChecked: true },
   { core: 'packages/mcp-core/src/rest/cors-origins.ts', edge: 'supabase/functions/_shared/api/cors-origins.ts', driftChecked: true },
+  { core: 'packages/mcp-core/src/rest/conditional-get.ts', edge: 'supabase/functions/_shared/api/conditional-get.ts', driftChecked: true },
   { core: 'packages/mcp-core/src/rest/count-cursor.ts', edge: 'supabase/functions/_shared/api/count-cursor.ts', driftChecked: true },
   { core: 'packages/mcp-core/src/rest/last-opened-cursor.ts', edge: 'supabase/functions/_shared/api/last-opened-cursor.ts', driftChecked: true },
   { core: 'packages/mcp-core/src/scope/scope-type-attribute.ts', edge: 'supabase/functions/_shared/scope/scope-type-attribute.ts', driftChecked: true },
