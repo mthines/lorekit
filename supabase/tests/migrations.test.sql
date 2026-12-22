@@ -13455,6 +13455,56 @@ begin
 end;
 $$;
 
+-- ── 135. Invite identity comes from the caller's Auth account ───────────
+do $$
+declare
+  v_org uuid;
+  v_owner constant uuid := '00000000-0000-0000-0000-0000000000a1';
+  v_invitee constant uuid := '00000000-0000-0000-0000-0000000000f7';
+  v_invite uuid;
+  v_email_invite uuid;
+begin
+  assert not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'org_invites'
+      and qual like '%user_metadata%'
+  ), 'invite policies must not read editable profile data';
+  assert pg_get_functiondef('lorekit_invite_addressed_to_caller(org_invites)'::regprocedure)
+      not like '%user_metadata%', 'invite identity must not read editable profile data';
+
+  insert into auth.identities (provider_id, user_id, identity_data, provider)
+    values ('135000', v_invitee, '{"sub":"135000","user_name":"Octocat-135"}', 'github');
+
+  set local role authenticated;
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', v_owner, 'role', 'authenticated')::text, true);
+  select lorekit_org_create('invite-identity-135', 'Invite identity fixture') into v_org;
+  select lorekit_org_invite(v_org, null, 'octocat-135', 'viewer') into v_invite;
+  select lorekit_org_invite(v_org, 'lk-mig-h@test.local', null, 'member') into v_email_invite;
+  assert (select count(*) from org_invites where id in (v_invite, v_email_invite)) = 2,
+    'the manager still sees invitations for other accounts';
+
+  perform set_config('request.jwt.claims', jsonb_build_object(
+    'sub', v_invitee, 'role', 'authenticated', 'email', 'LK-MIG-H@test.local')::text, true);
+  assert (select count(*) from org_invites where id in (v_invite, v_email_invite)) = 2,
+    'both email and linked GitHub invites are visible to the addressed account';
+  assert (select org_slug from lorekit_invite_org_details(v_invite)) = 'invite-identity-135',
+    'a linked GitHub invitee sees the invite details';
+  perform lorekit_org_invite_decline(v_invite);
+  assert not exists (select 1 from org_invites where id = v_invite),
+    'the invitee no longer sees a declined invite';
+
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', v_owner, 'role', 'authenticated')::text, true);
+  assert (select status from org_invites where id = v_invite) = 'declined',
+    'the manager can still see the declined invite';
+  select lorekit_org_invite(v_org, null, 'octocat-135', 'viewer') into v_invite;
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', v_invitee, 'role', 'authenticated')::text, true);
+  perform lorekit_org_invite_accept(v_invite);
+  reset role;
+  assert (select role from org_members where org_id = v_org and user_id = v_invitee) = 'viewer',
+    'accepting a linked GitHub invite adds the caller with the invited role';
+end;
+$$;
+
 rollback;
 
 \echo 'migrations.test.sql: all assertions passed'
