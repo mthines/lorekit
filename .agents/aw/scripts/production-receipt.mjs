@@ -13,29 +13,41 @@ function receipt() {
     '--event', 'push', '--commit', sha, '--limit', '1', '--json', 'databaseId,headSha,status,conclusion'));
   if (!run || run.headSha !== sha) return ['fail', 'Unconfirmed: no push Deploy run for the merge SHA'];
 
-  const url = `https://github.com/${repo}/actions/runs/${run.databaseId}`;
+  const runUrl = `https://github.com/${repo}/actions/runs/${run.databaseId}`;
   if (run.status !== 'completed' || run.conclusion !== 'success') {
-    return ['fail', `Unconfirmed: Deploy did not complete successfully (${url})`];
+    return ['fail', `Unconfirmed: Deploy did not complete successfully (${runUrl})`];
   }
 
-  const { jobs } = JSON.parse(gh('run', 'view', String(run.databaseId), '--json', 'jobs'));
+  const readAttempt = (...args) => JSON.parse(gh('run', 'view', String(run.databaseId), ...args,
+    '--json', 'attempt,conclusion,jobs'));
+  let attempt = readAttempt();
+  const productionJobs = ['Deploy → production', 'Promote web → production (Vercel)',
+    'Smoke test → production', 'Rollback → production functions', 'Rollback → production web (Vercel)'];
+  const skipped = ({ jobs }) => productionJobs.every((name) =>
+    jobs.some((job) => job.name === name && job.conclusion === 'skipped'));
+  // A rerun can skip production because the first attempt already advanced the deployed SHA.
+  while (attempt.conclusion === 'success' && skipped(attempt)) {
+    if (attempt.attempt === 1) return ['skip', 'no production deployment'];
+    const previous = attempt.attempt - 1;
+    attempt = readAttempt('--attempt', String(previous));
+    if (attempt.attempt !== previous) return ['fail', `Unconfirmed: could not read Deploy attempt ${previous} (${runUrl})`];
+  }
+  const url = `${runUrl}/attempts/${attempt.attempt}`;
+  if (attempt.conclusion !== 'success') {
+    return ['fail', `Unconfirmed: an earlier Deploy attempt did not complete successfully (${url})`];
+  }
+  const { jobs } = attempt;
   const job = (name) => jobs.find((entry) => entry.name === name);
   const stepPassed = (entry, name) => entry?.steps.some((step) => step.name === name && step.conclusion === 'success');
-  const api = job('Deploy → production');
-  const web = job('Promote web → production (Vercel)');
-  const smoke = job('Smoke test → production');
-  const rollbacks = ['Rollback → production functions', 'Rollback → production web (Vercel)'].map(job);
+  const [api, web, smoke, ...rollbacks] = productionJobs.map(job);
   const apiDeployed = api?.conclusion === 'success' && stepPassed(api, 'Deploy edge functions (mcp + health)');
   const webDeployed = web?.conclusion === 'success' && stepPassed(web, 'Promote staged build to production');
-  if ([api, web, smoke, ...rollbacks].every((entry) => entry?.conclusion === 'skipped')) {
-    return ['skip', 'no production deployment'];
-  }
   const smokePassed = (apiDeployed || webDeployed) && smoke?.conclusion === 'success';
 
   let migrations = api?.conclusion === 'skipped' ? 'skipped' : 'unconfirmed';
   if (stepPassed(api, 'Push database migrations')) {
     try {
-      const log = gh('run', 'view', String(run.databaseId), '--job', String(api.databaseId), '--log');
+      const log = gh('run', 'view', String(run.databaseId), '--attempt', String(attempt.attempt), '--job', String(api.databaseId), '--log');
       // gh sometimes labels the entire job UNKNOWN STEP. Match only the CLI's
       // exact output there, and only after Actions confirms the migration step passed.
       const output = log.split('\n').flatMap((line) => {
