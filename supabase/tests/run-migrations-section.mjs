@@ -67,7 +67,7 @@ try {
   } else {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lk-pg-'));
     const port = 54000 + Math.floor(Math.random() * 900);
-    const server = new EmbeddedPostgres({ databaseDir: path.join(dir, 'data'), user: 'postgres', password: 'pw', port, persistent: false, onLog: () => {}, onError: () => {} });
+    const server = new EmbeddedPostgres({ databaseDir: path.join(dir, 'data'), user: 'postgres', password: 'pw', port, persistent: false, onLog: () => undefined, onError: () => undefined });
     try {
       await server.initialise();
       await server.start();
@@ -83,7 +83,7 @@ try {
       await c.end();
       code = 0;
     } finally {
-      await server.stop().catch(() => {});
+      await server.stop().catch(() => undefined);
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }

@@ -243,6 +243,11 @@ be safe to run twice.
 - **A spent daily budget locks that token out until 00:00 UTC**, up to 24 hours,
   with no partial relief. A legitimate heavy token needs a higher limit set for
   its owner (below), not patience.
+- **A large `lorekit migrate --to remote` can exceed the daily budget.** It sends
+  a read and a write per lesson, so roughly 2,500 lessons use a day's 5,000. The
+  CLI stops retrying once the server's `Retry-After` exceeds its 60 s cap, reports
+  what it did, and a re-run the next UTC day (or after a `user_limits` raise)
+  picks up where it left off.
 - **Fixed windows**, like the per-user limit: a client can spend two windows'
   worth across a boundary.
 - **The override is per user, not per token**: it applies to each of that user's

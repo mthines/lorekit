@@ -2362,6 +2362,25 @@ test('withRetry honours the server hint, then gives up with the real error', asy
   assert.deepEqual(slept2, [10, 20]); // exponential when no hint was given
 });
 
+test('withRetry does not retry a rate limit that outlasts its longest wait (a spent daily token budget)', async () => {
+  let calls = 0;
+  const slept = [];
+  const res = await withRetry(
+    async () => { calls++; return { ok: false, httpStatus: 429, retryAfter: 3600, error: { code: 'rate_limited' } }; },
+    { sleepFn: async (ms) => slept.push(ms) },
+  );
+  assert.equal(calls, 1);
+  assert.deepEqual(slept, []);
+  assert.equal(res.retryAfter, 3600);
+  // The boundary: a hint exactly at the cap is still worth waiting out.
+  let boundary = 0;
+  await withRetry(
+    async () => (++boundary < 2 ? { ok: false, httpStatus: 429, retryAfter: 60, error: { code: 'rate_limited' } } : { ok: true }),
+    { sleepFn: async () => undefined },
+  );
+  assert.equal(boundary, 2);
+});
+
 test('withRetry classifies a THROWN rate limit too, and rethrows anything else', async () => {
   const slept = [];
   let attempts = 0;
