@@ -87,17 +87,21 @@ describe('ifNoneMatchMatches', () => {
 
 describe('cacheValidationOf', () => {
   it('names a 304 as not_modified', () => {
-    expect(cacheValidationOf('GET', 304, 'W/"a"')).toBe('not_modified');
+    expect(cacheValidationOf('GET', 304, 'W/"a"', true)).toBe('not_modified');
   });
 
-  it('names a 200 that answered a validator as modified', () => {
-    expect(cacheValidationOf('GET', 200, 'W/"a"')).toBe('modified');
+  it('names a 200 that answered a validator and carries its own ETag as modified', () => {
+    expect(cacheValidationOf('GET', 200, 'W/"a"', true)).toBe('modified');
+  });
+
+  it('does not count a 200 from a route that issues no ETag', () => {
+    expect(cacheValidationOf('GET', 200, 'W/"a"', false)).toBeNull();
   });
 
   it('says nothing about a request that sent no validator, or a non-GET, or an error', () => {
-    expect(cacheValidationOf('GET', 200, null)).toBeNull();
-    expect(cacheValidationOf('POST', 200, 'W/"a"')).toBeNull();
-    expect(cacheValidationOf('GET', 404, 'W/"a"')).toBeNull();
-    expect(cacheValidationOf('GET', 500, 'W/"a"')).toBeNull();
+    expect(cacheValidationOf('GET', 200, null, true)).toBeNull();
+    expect(cacheValidationOf('POST', 200, 'W/"a"', true)).toBeNull();
+    expect(cacheValidationOf('GET', 404, 'W/"a"', true)).toBeNull();
+    expect(cacheValidationOf('GET', 500, 'W/"a"', true)).toBeNull();
   });
 });

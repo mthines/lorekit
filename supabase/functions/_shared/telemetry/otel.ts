@@ -827,7 +827,7 @@ export async function traceRequest<T extends Response>(
     // 304, `modified` for a 200 that answered a validator. Absent otherwise, so
     // the series counts exactly the requests that revalidated — the ones whose
     // `http.response.body.size` is the egress a 304 saved.
-    const validation = cacheValidationOf(req.method, response.status, req.headers.get('If-None-Match'));
+    const validation = cacheValidationOf(req.method, response.status, req.headers.get('If-None-Match'), response.headers.has('ETag'));
     if (validation) span.setAttributes({ 'lorekit.cache.validation': validation });
     // Egress, per request: lets Dash0 sum bytes by `auth.token_id` / `http.route`.
     // Omitted (not 0) for a streamed response that was not measured.

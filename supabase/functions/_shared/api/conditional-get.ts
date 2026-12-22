@@ -2,7 +2,7 @@
 //
 // WHY THIS EXISTS. One polling client re-downloads the same ~466 KB list every
 // ten minutes, and on the free tier egress (not CPU, not invocations) is what is
-// over the cap. A strong cache validator lets the server say "unchanged" in a
+// over the cap. A cache validator lets the server say "unchanged" in a
 // body-less 304 instead. A 304 still costs the edge invocation and every
 // database read — it removes the response body and nothing else.
 //
@@ -93,15 +93,23 @@ export function ifNoneMatchMatches(header: string | null, etag: string): boolean
 /**
  * What the root request span says about a conditional GET, a bounded value for
  * `lorekit.cache.validation`: `not_modified` for a 304, `modified` for a 200 that
- * answered a validator (the list had changed, or the validator was stale), and
+ * answered a validator AND names one itself (the list had changed, or the client's
+ * tag was stale), and
  * `null` — no attribute — for everything else, so the series counts exactly the
  * requests that revalidated.
  */
 export type CacheValidation = 'not_modified' | 'modified';
 
-export function cacheValidationOf(method: string, status: number, ifNoneMatch: string | null): CacheValidation | null {
+export function cacheValidationOf(
+  method: string,
+  status: number,
+  ifNoneMatch: string | null,
+  responseHasEtag: boolean,
+): CacheValidation | null {
   if (method.toUpperCase() !== 'GET') return null;
   if (status === 304) return 'not_modified';
-  if (status === 200 && ifNoneMatch) return 'modified';
+  // A route that issues no validator ignores If-None-Match; counting its 200s would
+  // inflate the series with requests that never had a chance to revalidate.
+  if (status === 200 && ifNoneMatch && responseHasEtag) return 'modified';
   return null;
 }

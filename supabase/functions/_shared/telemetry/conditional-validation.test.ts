@@ -45,9 +45,15 @@ Deno.test('a 304 root span records body size 0 and that the validator matched', 
 
 Deno.test('a 200 that answered a validator records that the list had changed', async () => {
   const req = new Request('http://local/memories', { headers: { 'If-None-Match': 'W/"a"' } });
-  const { attrs } = await rootAttributes(req, () => new Response('{"entries":[]}', { status: 200 }));
+  const { attrs } = await rootAttributes(req, () => new Response('{"entries":[]}', { status: 200, headers: { ETag: 'W/"b"' } }));
   assertEquals(attrs['lorekit.cache.validation'], 'modified');
   assertEquals(Number(attrs['http.response.body.size']), 14);
+});
+
+Deno.test('a 200 from a route that issues no ETag is not counted as a revalidation', async () => {
+  const req = new Request('http://local/memories/scopes', { headers: { 'If-None-Match': 'W/"a"' } });
+  const { attrs } = await rootAttributes(req, () => new Response('{}', { status: 200 }));
+  assertEquals('lorekit.cache.validation' in attrs, false);
 });
 
 Deno.test('a request with no validator carries no cache attribute', async () => {
