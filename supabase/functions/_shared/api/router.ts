@@ -1,7 +1,7 @@
 import type { AuthContext, ResolvedAuth, DbClient } from './auth.ts';
 import { hasPermission, isJwtAuth, analyticsUserId, usageAuthType, keyRestriction } from './auth.ts';
 import { isRefusedForOrgsOnlyKey, orgsOnlyRefusalMessage } from '../auth/account-wide-tools.ts';
-import { forbidden, notFound, methodNotAllowed } from './respond.ts';
+import { forbidden, notFound, methodNotAllowed, tooManyRequests } from './respond.ts';
 import { translateDbError } from './errors.ts';
 import { recordUsageEvent, getUserPlanName } from '../telemetry/usage.ts';
 import type { UsageEventParams } from '../telemetry/usage.ts';
@@ -16,6 +16,7 @@ import {
 } from '../scope/scope-type-attribute.ts';
 import type { Span } from '../telemetry/otel.ts';
 import { errorTypeOf, httpRouteFor } from '../telemetry/span-semconv.ts';
+import { checkTokenRateLimit, blockedTokenMessage } from '../limits/token-rate-limit-check.ts';
 
 /**
  * Request header carrying a client-supplied grouping key (a PR ref, session id,
@@ -201,6 +202,30 @@ async function responseOutcome(res: Response): Promise<UsageEventParams['outcome
   return classifyResponseOutcome(res.status, bodyCode);
 }
 
+/**
+ * Per-API-token request limit (00133), applied once for the whole REST surface.
+ *
+ * REST reads never called the per-user limiter, so one token could poll
+ * `GET /memories` all day. Only an api_key request has a token id; JWT and
+ * service-role callers are never limited here. Returns the 429 to send instead
+ * of running the handler, or null to proceed.
+ */
+async function tokenLimitResponse(
+  resolved: ResolvedAuth,
+  span: Span,
+  cors: Record<string, string>,
+): Promise<Response | null> {
+  const { auth, db } = resolved;
+  if (auth.type !== 'api_key' || !auth.tokenId || !auth.userId) return null;
+  const decision = await checkTokenRateLimit(db, auth.tokenId, auth.userId, span);
+  if (decision.allowed) return null;
+  return tooManyRequests(decision.retryAfterSeconds, cors, {
+    message: blockedTokenMessage(decision),
+    window: decision.window,
+    limit: decision.limit,
+  });
+}
+
 export function createRouter(routes: Route[], functionName: string) {
   return {
     async dispatch(req: Request, resolved: ResolvedAuth, span: Span, cors: Record<string, string>): Promise<Response> {
@@ -354,7 +379,8 @@ export function createRouter(routes: Route[], functionName: string) {
       const startedMs = Date.now();
 
       try {
-        const res = await route.handler(req, resolved.auth, resolved.db, hs, params, cors);
+        const res = (await tokenLimitResponse(resolved, hs, cors))
+          ?? await route.handler(req, resolved.auth, resolved.db, hs, params, cors);
         const durationMs = Date.now() - startedMs;
         // A handler whose scopes live in the BODY reports its bounded scope
         // type back through SCOPE_TYPE_HEADER — the router never consumes the

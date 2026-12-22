@@ -492,6 +492,6 @@ ingest quota. Worth having, as a deliberate and approved occasional thing.
 | Question | State |
 |---|---|
 | Apply the `(user_id) where archived_at is null` partial index? | Recommended by the sweep, deliberately not bundled with the profiling PR. Re-run the sweep afterwards and confirm `db.plan.node_type` flips to `Index Only Scan` before moving the cap. |
-| Should REST reads be rate limited? | MCP gates every method; REST gates only `create.ts` and the purge handlers. Whether the asymmetry is intended needs a decision — independent of benchmarking. |
+| Should REST reads be rate limited? | The PER-USER limit: MCP gates every method; REST gates only `create.ts` and the purge handlers, and whether that asymmetry is intended still needs a decision. Since 00133 a REST request made with an API token is also counted against the per-token limit (240/min, 5,000/day by default, [limits.md](./limits.md#per-token-limits)), which `checkRateHeadroom` does not model: a REST + token run above ~4 requests/s per user passes the check and then measures 429s. |
 | How are the sweep's gauges read back? | Ingest returns 2xx and the traces are queryable through `/api/spans`; the query path for metrics has not been found. Until it is, gauge exports are ingest-confirmed only. |
 | Has `migrations.test.sql` ever run? | Its `PROF-*` assertions have not — `supabase start` needs Docker, which cloud sandboxes lack. CI's `Integration smoke` job is the first place they execute. |

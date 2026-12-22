@@ -12940,6 +12940,125 @@ begin
 end;
 $$;
 
+-- ── 133. one API token is bounded per minute AND per day (00133) ──
+-- `lorekit_check_token_rate_limit` keys the shared counter table by
+-- `api_tokens.id`. Seven properties, each of which a plausible wrong
+-- implementation breaks: the limits come from config (plan, then a per-user
+-- override); the minute window refuses request N+1 and says so; a request the
+-- minute window refused does not spend the day's budget; the day window refuses
+-- request N+1 with a Retry-After that reaches the next UTC midnight; two tokens
+-- of one account count separately; the purge spares an open daily window but
+-- still reaps dead ones (the old rule deleted a daily row within the hour, so a
+-- daily cap would have reset itself); and only service_role may call the check.
+-- One transaction means `now()` is fixed, so a window cannot roll over mid-test.
+do $$
+declare
+  v_u1   uuid := '00000000-0000-0000-0000-0000000133a1';
+  v_u2   uuid := '00000000-0000-0000-0000-0000000133a2';
+  v_t1   uuid := '00000000-0000-0000-0000-0000000133b1';
+  v_t2   uuid := '00000000-0000-0000-0000-0000000133b2';
+  v_t3   uuid := '00000000-0000-0000-0000-0000000133b3';
+  v_plan_min int;
+  v_plan_day int;
+  r      record;
+  v_n    int;
+  v_day_start timestamptz := to_timestamp(floor(extract(epoch from now()) / 86400) * 86400);
+begin
+  insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at)
+  values
+    ('00000000-0000-0000-0000-000000000000', v_u1, 'authenticated', 'authenticated', 'lk-mig-133a@test.local', now(), now()),
+    ('00000000-0000-0000-0000-000000000000', v_u2, 'authenticated', 'authenticated', 'lk-mig-133b@test.local', now(), now());
+
+  -- AC-1: config-driven. With no override the resolved limit IS the free plan's.
+  select token_requests_per_minute, token_requests_per_day into v_plan_min, v_plan_day
+    from plans where name = 'free';
+  assert v_plan_min > 0 and v_plan_day > v_plan_min,
+    format('133 AC-1: the free plan must carry sane token limits, got %s/min %s/day', v_plan_min, v_plan_day);
+  assert lorekit_get_limit(v_u1, 'token_requests_per_minute') = v_plan_min
+     and lorekit_get_limit(v_u1, 'token_requests_per_day') = v_plan_day,
+    '133 AC-1: with no override a user must get the free plan''s token limits';
+  assert lorekit_default_limit('token_requests_per_minute') = v_plan_min
+     and lorekit_default_limit('token_requests_per_day') = v_plan_day,
+    '133 AC-1: lorekit_default_limit must read the same plan row';
+
+  -- AC-2: the minute window refuses request N+1 and names itself.
+  insert into user_limits (user_id, token_requests_per_minute, token_requests_per_day)
+  values (v_u1, 3, 1000);
+  assert lorekit_get_limit(v_u1, 'token_requests_per_minute') = 3,
+    '133 AC-2: a user_limits override must beat the plan default';
+  for i in 1..3 loop
+    select * into r from lorekit_check_token_rate_limit(v_t1, v_u1);
+    assert r.allowed, format('133 AC-2: request %s of 3 must be allowed', i);
+  end loop;
+  select * into r from lorekit_check_token_rate_limit(v_t1, v_u1);
+  assert not r.allowed and r.breached_window = 'minute' and r.limit_value = 3 and r.current_count = 4,
+    format('133 AC-2: request 4 must be refused by the minute window, got %s', to_jsonb(r));
+  assert r.retry_after_seconds between 1 and 60,
+    format('133 AC-2: minute Retry-After must be 1..60, got %s', r.retry_after_seconds);
+
+  -- AC-3: a request the minute window refused did not spend the day's budget.
+  select count into v_n from rate_limit_counters
+   where user_id = v_t1 and window_seconds = 86400 and window_start = v_day_start;
+  assert v_n = 3,
+    format('133 AC-3: the day window must have counted only the 3 allowed requests, got %s', v_n);
+
+  -- AC-4: the day window refuses request N+1, Retry-After reaches the next midnight.
+  insert into user_limits (user_id, token_requests_per_minute, token_requests_per_day)
+  values (v_u2, 1000, 5);
+  for i in 1..5 loop
+    select * into r from lorekit_check_token_rate_limit(v_t3, v_u2);
+    assert r.allowed, format('133 AC-4: request %s of 5 must be allowed', i);
+  end loop;
+  assert r.breached_window = 'day' and r.limit_value = 5 and r.current_count = 5,
+    format('133 AC-4: an allowed row describes the day window, got %s', to_jsonb(r));
+  select * into r from lorekit_check_token_rate_limit(v_t3, v_u2);
+  assert not r.allowed and r.breached_window = 'day' and r.limit_value = 5 and r.current_count = 6,
+    format('133 AC-4: request 6 must be refused by the day window, got %s', to_jsonb(r));
+  assert r.retry_after_seconds = greatest(1, ceil(extract(epoch from (v_day_start + interval '1 day' - now()))))::int,
+    format('133 AC-4: day Retry-After must reach the next UTC midnight, got %s', r.retry_after_seconds);
+
+  -- AC-5: two tokens of one account count separately, and the first call of a
+  -- fresh token is allowed even though its sibling is over the limit.
+  select * into r from lorekit_check_token_rate_limit(v_t2, v_u1);
+  assert r.allowed and r.current_count = 1,
+    format('133 AC-5: a sibling token must start at 1, got %s', to_jsonb(r));
+
+  -- AC-6: the purge spares an open daily window and reaps dead ones; a minute
+  -- row and a day row that start at the SAME instant are two rows, not one.
+  insert into rate_limit_counters (user_id, window_start, window_seconds, count) values
+    (v_t2, v_day_start, 60, 7),                                   -- same start as the open day row
+    (v_t2, now() - interval '3 hours', 60, 1),                    -- dead minute window
+    (v_t2, v_day_start - interval '3 days', 86400, 1);            -- dead day window
+  select count(*) into v_n from rate_limit_counters where user_id = v_t2 and window_start = v_day_start;
+  assert v_n = 2,
+    format('133 AC-6: a minute row and a day row with the same start must be two rows, got %s', v_n);
+  perform lorekit_purge_rate_limit_counters();
+  assert exists (select 1 from rate_limit_counters
+                  where user_id = v_t1 and window_seconds = 86400 and window_start = v_day_start),
+    '133 AC-6: the purge must NOT delete a daily window that is still open';
+  assert not exists (select 1 from rate_limit_counters
+                      where user_id = v_t2 and window_start = now() - interval '3 hours'),
+    '133 AC-6: the purge must reap a dead minute window';
+  assert not exists (select 1 from rate_limit_counters
+                      where user_id = v_t2 and window_start = v_day_start - interval '3 days'),
+    '133 AC-6: the purge must reap a dead daily window';
+
+  -- AC-7: only service_role can call the check; the per-user check still counts.
+  assert not has_function_privilege('anon', 'lorekit_check_token_rate_limit(uuid, uuid)', 'execute'),
+    '133 AC-7: anon must NOT execute lorekit_check_token_rate_limit';
+  assert not has_function_privilege('authenticated', 'lorekit_check_token_rate_limit(uuid, uuid)', 'execute'),
+    '133 AC-7: authenticated must NOT execute lorekit_check_token_rate_limit';
+  assert has_function_privilege('service_role', 'lorekit_check_token_rate_limit(uuid, uuid)', 'execute'),
+    '133 AC-7: service_role MUST execute lorekit_check_token_rate_limit';
+  select current_count into v_n from lorekit_check_rate_limit(v_u1, 60);
+  assert v_n = 1 and (select current_count from lorekit_check_rate_limit(v_u1, 60)) = 2,
+    '133 AC-7: the per-user check must still count 1 then 2';
+  assert (select metadata ? 'token_requests_per_day' from audit_log
+           where action = 'limit.override' and resource_id = v_u1::text order by created_at desc limit 1),
+    '133 AC-7: a user_limits override must be audited with the token limits';
+end;
+$$;
+
 rollback;
 
 \echo 'migrations.test.sql: all assertions passed'

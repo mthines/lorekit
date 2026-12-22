@@ -28,6 +28,7 @@ import { handleMcp, jsonrpcError } from './mcp-handler.ts';
 import { handleWebhook } from './webhook.ts';
 import { handleInstallationSync } from './installation-sync.ts';
 import { checkRateLimit, rateLimitMessage, recordUsageEvent, getUserPlanName } from './limits.ts';
+import { checkTokenRateLimit, blockedTokenMessage } from '../_shared/limits/token-rate-limit-check.ts';
 import { resolveStorageAdapter } from './storage-adapter.ts';
 
 /**
@@ -207,9 +208,16 @@ Deno.serve(async (req: Request) => {
       // the MCP transport was the surface that still paid for it serially.
       // `getUserPlanName` fails open to null and `checkRateLimit` fails open to
       // allowed, so neither promise rejects and `Promise.all` cannot reject.
-      const [planName, rateLimit] = await Promise.all([
+      //
+      // The per-TOKEN limit (00133) joins that same batch: it is keyed on
+      // `auth.tokenId`, reads nothing the other two produce, and a JWT caller
+      // has no token, so it resolves allowed without a round trip.
+      const [planName, rateLimit, tokenLimit] = await Promise.all([
         getUserPlanName(db, auth.userId, span),
         checkRateLimit(db, auth.userId, span),
+        auth.tokenId
+          ? checkTokenRateLimit(db, auth.tokenId, auth.userId, span)
+          : Promise.resolve({ allowed: true as const }),
       ]);
       span.setAttributes({ 'lorekit.plan': planName ?? 'free' });
 
@@ -219,6 +227,28 @@ Deno.serve(async (req: Request) => {
         ...(currentCount != null ? { 'rate_limit.current_count': currentCount } : {}),
         ...(limitValue != null ? { 'rate_limit.limit_value': limitValue } : {}),
       });
+
+      if (!tokenLimit.allowed) {
+        recordUsageEvent(db, {
+          userId: auth.userId,
+          planName,
+          toolName: 'transport',
+          authType: auth.type as 'api_key' | 'jwt',
+          outcome: 'rate_limited',
+        });
+        return new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: null,
+            error: { code: -32029, message: blockedTokenMessage(tokenLimit) },
+          }),
+          {
+            status: 429,
+            headers: { 'Content-Type': 'application/json', 'Retry-After': String(tokenLimit.retryAfterSeconds) },
+          },
+        );
+      }
+
       if (!allowed) {
         // Record rate-limit hit as a usage event for plan-sizing analytics.
         recordUsageEvent(db, {

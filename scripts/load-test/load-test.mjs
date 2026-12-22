@@ -12,7 +12,10 @@
  *
  *   rest + jwt    the DASHBOARD (packages/web/src/lib/api/)
  *   rest + token  the CLI in remote mode — `lk_*` takes a different branch of
- *                 `resolveRestAuth`, reached via a DB lookup on `api_tokens`
+ *                 `resolveRestAuth`, reached via a DB lookup on `api_tokens`.
+ *                 Since 00133 every request on this arm ALSO counts against the
+ *                 per-token limit (240/min by default), which `checkRateHeadroom`
+ *                 does not model yet
  *   mcp  + token  AGENTS — its own handlers (mcp/tools.ts), its own auth span
  *                 (`lorekit.mcp.auth`, which `lorekit.rest.auth` is NOT), and it
  *                 rate-limits EVERY method where REST gates only writes

@@ -512,6 +512,8 @@ export type Database = {
           max_memories: number
           name: string
           requests_per_minute: number
+          token_requests_per_day: number
+          token_requests_per_minute: number
           updated_at: string
         }
         Insert: {
@@ -520,6 +522,8 @@ export type Database = {
           max_memories: number
           name: string
           requests_per_minute: number
+          token_requests_per_day?: number
+          token_requests_per_minute?: number
           updated_at?: string
         }
         Update: {
@@ -528,6 +532,8 @@ export type Database = {
           max_memories?: number
           name?: string
           requests_per_minute?: number
+          token_requests_per_day?: number
+          token_requests_per_minute?: number
           updated_at?: string
         }
         Relationships: []
@@ -536,16 +542,19 @@ export type Database = {
         Row: {
           count: number
           user_id: string
+          window_seconds: number
           window_start: string
         }
         Insert: {
           count?: number
           user_id: string
+          window_seconds?: number
           window_start: string
         }
         Update: {
           count?: number
           user_id?: string
+          window_seconds?: number
           window_start?: string
         }
         Relationships: []
@@ -606,6 +615,8 @@ export type Database = {
           max_memories: number | null
           plan_name: string | null
           requests_per_minute: number | null
+          token_requests_per_day: number | null
+          token_requests_per_minute: number | null
           updated_at: string
           user_id: string
         }
@@ -614,6 +625,8 @@ export type Database = {
           max_memories?: number | null
           plan_name?: string | null
           requests_per_minute?: number | null
+          token_requests_per_day?: number | null
+          token_requests_per_minute?: number | null
           updated_at?: string
           user_id: string
         }
@@ -622,6 +635,8 @@ export type Database = {
           max_memories?: number | null
           plan_name?: string | null
           requests_per_minute?: number | null
+          token_requests_per_day?: number | null
+          token_requests_per_minute?: number | null
           updated_at?: string
           user_id?: string
         }
@@ -832,6 +847,16 @@ export type Database = {
         Args: { p_user_id: string; p_window_seconds?: number }
         Returns: {
           allowed: boolean
+          current_count: number
+          limit_value: number
+          retry_after_seconds: number
+        }[]
+      }
+      lorekit_check_token_rate_limit: {
+        Args: { p_token_id: string; p_user_id: string }
+        Returns: {
+          allowed: boolean
+          breached_window: string
           current_count: number
           limit_value: number
           retry_after_seconds: number

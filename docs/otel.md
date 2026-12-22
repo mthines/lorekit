@@ -140,6 +140,11 @@ Rate-limit attributes on the root `lorekit.mcp` span:
 | `rate_limit.allowed` | `true` | Whether the request was allowed |
 | `rate_limit.current_count` | `47` | Current window request count |
 | `rate_limit.limit_value` | `120` | Effective RPM limit |
+| `rate_limit.token.allowed` | `false` | The per-API-token check (00133). Set on the root `lorekit.mcp` span, and on the handler span of a REST route, for an `api_key` request only |
+| `rate_limit.token.window` | `day` | Which window refused it: `minute` \| `day`. Present only on a refusal |
+| `rate_limit.token.limit_value` | `5000` | That window's effective limit. Present only on a refusal |
+
+A per-token refusal is a `rate_limited` row in `usage_events` (REST: the router's single recording site; MCP: `toolName: 'transport'`). Find the offender with `auth.token_id` on the root span.
 
 ### Self-time attribution (every root request span)
 

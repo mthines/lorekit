@@ -91,7 +91,11 @@ export function isRateLimited(res) {
 export function isRetryable(res) {
   if (!res || isMemoryCap(res)) return false;
   if (res.networkError) return true;
-  if (isRateLimited(res)) return true;
+  // A refusal whose Retry-After outlasts the longest wait this client ever does
+  // (a spent per-token DAILY budget clears at 00:00 UTC) cannot clear inside the
+  // retry budget; retrying only spends more requests against a limit that is
+  // already spent.
+  if (isRateLimited(res)) return !(Number(res.retryAfter) * 1000 > MAX_RETRY_DELAY_MS);
   return typeof res.httpStatus === 'number' && res.httpStatus >= 500;
 }
 

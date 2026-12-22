@@ -1,18 +1,19 @@
 # Limits & Rate Limiting
 
-LoreKit ships two abuse guardrails so any single account can't exhaust storage
-or saturate the MCP endpoint: a per-user cap on stored (active) memories, and
-a per-user request rate limit. Both are plan-driven and per-user overridable —
-laying the groundwork for a future paid tier without any billing logic built now.
+LoreKit ships three abuse guardrails so any single account can't exhaust storage
+or saturate the API: a per-user cap on stored (active) memories, a per-user
+request rate limit, and a per-API-token request budget (a per-minute and a
+per-day window). All are plan-driven and per-user overridable — laying the
+groundwork for a future paid tier without any billing logic built now.
 
 ## Plans
 
 Plans live in the `plans` table (`supabase/migrations/00032_plans.sql`). The
 only plan right now is **free**:
 
-| Plan | Max memories | Requests/min |
-|------|-------------|-------------|
-| free | **5,000**   | 120         |
+| Plan | Max memories | Requests/min (user) | Requests/min (per API token) | Requests/day (per API token) |
+|------|-------------|---------------------|------------------------------|------------------------------|
+| free | **5,000**   | 120                 | 240                          | 5,000                        |
 
 A user's plan is tracked in `user_plans` (one row per user; absent = free). A
 `user_limits` row overrides any plan ceiling — useful for per-user capacity
@@ -170,10 +171,106 @@ stay small. Without pg_cron, drive the function from an external scheduler.
 The table is `UNLOGGED` (00124): it is written on every request, so skipping
 the WAL saves Disk IO, and a crash only restarts the current one-minute window.
 
+## Per-token limits
+
+One API token is limited to **240 requests a minute and 5,000 a day** on the free
+plan, counted **per token** (`api_tokens.id`) on the REST functions and the MCP
+server alike. A request over either window gets:
+
+```
+HTTP 429 Too Many Requests
+Retry-After: <seconds to the end of the window that refused it>
+```
+
+The REST body keeps `code: "rate_limited"` (so `usage_events` records it as a
+`rate_limited` outcome like every other 429) and adds `limit_scope: "token"`,
+`window` (`minute` or `day`) and `limit`; its `error` text names the window, the
+limit, when to retry and how to raise it. MCP answers the same 429 with a
+JSON-RPC `-32029` error carrying that text. Only an `api_key` request has a token
+id: JWT sessions (the dashboard), service-role callers and BYOD adapters are never
+limited this way, and the per-user limits above are unchanged.
+
+### Why this exists, and why a daily cap
+
+The hosted project went over its free-tier edge-invocation quota (~594k a month
+against 500k). One token, a read-only MCP client polling `GET /memories`, made
+about 18,000 calls a day, 98% of all usage. The per-user limit never touched it:
+**REST reads did not call the limiter at all** (only the MCP transport, `POST
+/memories` and the purge routes did), and one account's tokens share one
+per-user budget anyway.
+
+Limits are grounded in what clients actually do, from `usage_events` over 30
+days and the `auth.token_id` span attribute (#787):
+
+| Who | Per minute | Per day |
+|-----|------------|---------|
+| The runaway token (Dash0, `auth.token_id`, last 9 h) | ~8–16 average, bursts of 38–42 | ~18,000 (Supabase's own invocation count) |
+| The owner's account, REST `api` client, 30 days, runaway token included | p99 30, max 164 | median 1,549, max 19,040 |
+| The owner's account, `mcp` and `cli` clients | max 120 and 475 (one CLI bulk run) | max 3,732 and 2,192 |
+| Every other account, per client | max 73 (one CLI bulk push) and 41 (MCP) | max 1,948 (that bulk push), otherwise 483 |
+
+**A per-minute window alone cannot stop this client.** Its average is a tenth of
+the 120/min per-user limit, and any per-minute number low enough to catch it
+would refuse the legitimate bursts above. What separates it is its **daily
+volume**: about five times the largest legitimate account-day. So the defaults
+are:
+
+- **240 a minute**: a runaway-loop guard (above every measured per-account burst
+  except the one 475/min bulk run, which the CLI paces and retries on
+  `Retry-After`). It is not the lever against polling.
+- **5,000 a day**: 1.3× the largest legitimate account-day (3,732), under a
+  third of the runaway token, and at most ~150k invocations a month per token,
+  so the project fits its quota with the heavy token capped.
+
+### Rolling back 00133
+
+`supabase/rollbacks/00133_token_rate_limits.down.sql` undoes the migration by hand
+(it is not in `supabase/migrations/`, so `db push` never applies it): it restores
+the `(user_id, window_start)` primary key, drops `window_seconds`, the new
+`plans` / `user_limits` columns and `lorekit_check_token_rate_limit`, and puts the
+five redefined functions back. Revert the edge code first; until then the check
+fails open. The per-token counters and any `token_requests_per_*` overrides are
+lost. It was checked to restore the exact pre-00133 schema on PostgreSQL 16 and to
+be safe to run twice.
+
+### Costs and limits of the design
+
+- **A refused request is still an edge invocation.** The 429 saves database work
+  and tells a well-behaved client when to come back; it cannot reduce the
+  invocation count of a client that ignores `Retry-After` and keeps polling.
+  Cutting invocations at the source needs the client to poll less (or cache), or
+  the token to be revoked.
+- **A spent daily budget locks that token out until 00:00 UTC**, up to 24 hours,
+  with no partial relief. A legitimate heavy token needs a higher limit set for
+  its owner (below), not patience.
+- **A large `lorekit migrate --to remote` can exceed the daily budget.** It sends
+  a read and a write per lesson, so roughly 2,500 lessons use a day's 5,000. The
+  CLI stops retrying once the server's `Retry-After` exceeds its 60 s cap. Its
+  closing message then blames an unavailable destination; the daily 429 above it
+  is the real cause. A re-run the next UTC day (or after a `user_limits` raise)
+  picks up where it left off.
+- **Fixed windows**, like the per-user limit: a client can spend two windows'
+  worth across a boundary.
+- **The override is per user, not per token**: it applies to each of that user's
+  tokens. A per-token override is not built.
+- **REST reads are still not covered by the per-user limit.** Only the token
+  check was added to them; a JWT session (the dashboard) has no per-request limit
+  on reads.
+- A request the minute window refused does not spend the day's budget, and an
+  error in the check itself **fails open**, like the per-user check.
+
+**Counter storage.** The check reuses `rate_limit_counters`, keyed by the token
+id in its `user_id` column (both are random uuids, no foreign key) with the window
+length in `window_seconds` (00133 widened the primary key so a 00:00 minute row
+and the day row are two rows). `lorekit_purge_rate_limit_counters()` now keeps a
+row until its *window* has been over for an hour, so an open daily window
+survives the 15-minute purge.
+
 ## Config source & per-user overrides
 
-Both guardrails read their limits through a single function,
-`lorekit_get_limit(user_id, key)`, which resolves:
+Every guardrail reads its limits through a single function,
+`lorekit_get_limit(user_id, key)` (keys `max_memories`, `requests_per_minute`,
+`token_requests_per_minute`, `token_requests_per_day`), which resolves:
 
 ```
 user_limits override  →  plan default (user_plans → plans)  →  lorekit_default_limit('free')
@@ -194,6 +291,18 @@ values ('<user-uuid>', 5000, 600)
 on conflict (user_id) do update
   set max_memories = excluded.max_memories,
       requests_per_minute = excluded.requests_per_minute,
+      updated_at = now();
+```
+
+The per-token limits are the same kind of row. This raises the daily budget of
+every token one user owns (a null column keeps the plan default), and changes
+the free plan's default for everyone with a `plans` update:
+
+```sql
+insert into user_limits (user_id, token_requests_per_day)
+values ('<user-uuid>', 20000)
+on conflict (user_id) do update
+  set token_requests_per_day = excluded.token_requests_per_day,
       updated_at = now();
 ```
 
@@ -243,6 +352,7 @@ the existing live `PlanUsageBar`, not as a replacement for it.
 | Config + enforcement | — (DB-side) | `supabase/migrations/00004_limits.sql` |
 | Cap error translation | `supabase/functions/mcp/limits.ts` → wired in `tools.ts` (`toolWrite`) | `packages/mcp-core/src/limits/limits.ts` (`LimitError`, `translateCapError`) |
 | Rate-limit check + 429 | `supabase/functions/mcp/index.ts` (post-`resolveAuth`) | `packages/mcp-core/src/limits/limits.ts` (`checkRateLimit`) |
+| Per-token check + 429 | `supabase/functions/_shared/api/router.ts` (REST, before the handler) and `mcp/index.ts` (beside the per-user check), via `_shared/limits/token-rate-limit-check.ts` | `packages/mcp-core/src/limits/token-rate-limit.ts` (`decideTokenRateLimit`, `tokenRateLimitMessage`), mirrored byte-for-byte to `_shared/limits/token-rate-limit.ts`; SQL in `supabase/migrations/00133_token_rate_limits.sql`, asserted in `migrations.test.sql` §133 |
 | MCP error mapping | `supabase/functions/mcp/mcp-handler.ts` (distinct JSON-RPC code) | `LimitError.code` |
 
 The Deno module is a **self-contained mirror** of `packages/mcp-core/src/limits/limits.ts`
