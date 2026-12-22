@@ -5,12 +5,14 @@ cd "$(dirname "$0")/../.."
 migration=supabase/migrations/00136_internal_routine_grants.sql
 if [[ ${1:-} == rollback ]]; then
   : "${ROLLBACK_PLAN:?Atelier must provide the rollback plan}"
+  : "${ROLLBACK_HEAD:?Atelier must provide the tested revision}"
   if [[ -n ${ROLLBACK_PR:-} ]]; then
-    changed=$(gh pr diff "$ROLLBACK_PR" --name-only)
+    base=$(gh pr view "$ROLLBACK_PR" --json baseRefOid --jq .baseRefOid)
   else
-    changed=$(git diff origin/main...HEAD --name-only)
+    base=origin/main
   fi
-  if [[ $(printf '%s\n' "$changed" | sed -n '/^supabase\/migrations\/.*\.sql$/p') != "$migration" ]]; then
+  changed=$(git diff --name-only "$base...$ROLLBACK_HEAD" -- ':(glob)supabase/migrations/*.sql')
+  if [[ "$changed" != "$migration" ]]; then
     echo 'This rollback witness only supports 00136; configure a witness for the migrations in this PR.' >&2
     exit 1
   fi
