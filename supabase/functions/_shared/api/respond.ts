@@ -25,9 +25,25 @@ export function forbidden(message = 'Insufficient permissions', cors: Record<str
 export function notFound(resource = 'Resource', cors: Record<string, string> = {}): Response {
   return new Response(JSON.stringify({ error: `${resource} not found`, code: 'not_found' }), { status: 404, headers: h(cors) });
 }
-export function tooManyRequests(retryAfterSeconds: number, cors: Record<string, string> = {}): Response {
+/**
+ * 429. `code` stays `rate_limited` whichever limit refused — the usage ledger
+ * classifies on it (`rest-response-outcome.ts`). A per-token refusal passes
+ * `detail`, which replaces the generic text with the actionable message and
+ * adds `limit_scope` / `window` / `limit` so a client can tell a burst guard
+ * (retry in seconds) from a spent daily budget (retry after midnight UTC).
+ */
+export function tooManyRequests(
+  retryAfterSeconds: number,
+  cors: Record<string, string> = {},
+  detail?: { message: string; window: 'minute' | 'day'; limit?: number },
+): Response {
   return new Response(
-    JSON.stringify({ error: 'Too many requests', code: 'rate_limited', retryAfterSeconds }),
+    JSON.stringify({
+      error: detail?.message ?? 'Too many requests',
+      code: 'rate_limited',
+      retryAfterSeconds,
+      ...(detail ? { limit_scope: 'token', window: detail.window, ...(detail.limit !== undefined ? { limit: detail.limit } : {}) } : {}),
+    }),
     { status: 429, headers: { ...h(cors), 'Retry-After': String(retryAfterSeconds) } },
   );
 }
