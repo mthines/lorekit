@@ -60,9 +60,10 @@ Everything lives at **Settings → Organization**.
 
 An invite is a *notification*, not access. When someone accepts, the new
 membership row is bound to **their own verified identity** (`auth.uid()`), and
-the invited email/handle is only ever used as a *match target*. So a forwarded
-invite email can only be redeemed by the identity it was actually addressed to —
-never by whoever happens to open the link.
+the invited email or handle is only a match target. Email invites match the
+email in the signed Supabase Auth session. Handle invites match the login from
+the recipient's linked GitHub account, not their editable profile. Those same
+checks apply when listing personal invites, opening their details, or declining.
 
 ---
 

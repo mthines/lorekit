@@ -326,7 +326,7 @@ export async function getInviteOrgDetails(inviteId: string): Promise<InviteOrgDe
 
 /**
  * List pending invites addressed to the current user's verified identity
- * (email or GitHub handle). RLS's invitee policy (00019) already scopes
+ * (email or linked GitHub handle). RLS already scopes
  * `org_invites` reads to invites addressed to the caller OR orgs they
  * manage — this explicitly filters to "addressed to me" so a manager's own
  * pending-invite banner doesn't pick up invites they merely administer.
@@ -337,17 +337,22 @@ export async function listPendingInvitesForMe(): Promise<OrgInvite[]> {
   if (!user) return [];
 
   const email = user.email?.toLowerCase();
-  const handle = (user.user_metadata?.user_name as string | undefined)?.toLowerCase();
-  if (!email && !handle) return [];
+  const handles = (user.identities ?? []).flatMap(({ provider, identity_data }) => {
+    const handle = identity_data?.user_name;
+    return provider === 'github' && typeof handle === 'string' && handle.length > 0
+      ? [handle.toLowerCase()]
+      : [];
+  });
 
   // Double-quote the interpolated identity values so a comma (or other
   // PostgREST reserved char) in the value can't split the `.or()` string into
   // extra clauses — quoted values are parsed as literals. Non-exploitable
   // given the invitee-scoped RLS, but removes the parse ambiguity entirely.
   const identityFilters = [
-    email ? `invitee_email.eq."${email}"` : null,
-    handle ? `invitee_handle.eq."${handle}"` : null,
-  ].filter((f): f is string => f !== null);
+    ...(email ? [`invitee_email.eq."${email}"`] : []),
+    ...handles.map((handle) => `invitee_handle.eq."${handle}"`),
+  ];
+  if (!identityFilters.length) return [];
 
   const { data, error } = await supabase
     .from('org_invites')
