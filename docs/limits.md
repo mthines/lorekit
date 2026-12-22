@@ -245,8 +245,9 @@ be safe to run twice.
   its owner (below), not patience.
 - **A large `lorekit migrate --to remote` can exceed the daily budget.** It sends
   a read and a write per lesson, so roughly 2,500 lessons use a day's 5,000. The
-  CLI stops retrying once the server's `Retry-After` exceeds its 60 s cap, reports
-  what it did, and a re-run the next UTC day (or after a `user_limits` raise)
+  CLI stops retrying once the server's `Retry-After` exceeds its 60 s cap. Its
+  closing message then blames an unavailable destination; the daily 429 above it
+  is the real cause. A re-run the next UTC day (or after a `user_limits` raise)
   picks up where it left off.
 - **Fixed windows**, like the per-user limit: a client can spend two windows'
   worth across a boundary.
