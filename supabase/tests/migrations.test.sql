@@ -13059,6 +13059,347 @@ begin
 end;
 $$;
 
+-- ── 134. usage_events keeps 7 days raw plus an hourly rollup, and every reader agrees (00134) ──
+-- The five readers of `usage_events` now read `usage_events_all` (raw tail UNION ALL
+-- hourly rollup). The claim to defend is EQUALITY: a reader returns the same answer
+-- whether an hour still sits in `usage_events` or only in `usage_events_hourly`.
+-- A before/after comparison alone would pass even if the view rewrite were wrong in
+-- both states, so AC-5 also pins each reader to an independent aggregate over the raw
+-- rows. Windows are hour-aligned (the one documented approximation is the hour that
+-- straddles a window's old edge). The data is deterministic: 2 users x 8 tools x 6
+-- outcomes x 27 hosts (more than the top-20 host cut), runs of ~8 events that span
+-- hours and one that straddles the 7-day boundary, NULLs in every nullable column.
+-- AC-2 corrupts the rollup and expects the job to raise and delete nothing; AC-3 runs
+-- the backlog in chunks and re-runs it; AC-4 feeds a heavy client and a unique-id-per-
+-- call client and expects the rollup to stay small; AC-6 is access; AC-7 the schedule.
+create temp table t134_snap (tag text, label text, payload jsonb);
+
+create function pg_temp.t134_snapshot(p_tag text)
+returns void language plpgsql as $f$
+declare
+  v_nh   timestamptz := date_trunc('hour', now());
+  v_u1   uuid := '00000000-0000-0000-0000-000000134a01';
+  v_u2   uuid := '00000000-0000-0000-0000-000000134a02';
+  v_mem  uuid;
+  w      record;
+  u      uuid;
+  b      text;
+  v_page jsonb;
+  v_all  jsonb;
+  v_ts   timestamptz;
+  v_id   text;
+begin
+  perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
+  select id into v_mem from memories where user_id = v_u1 and key = 'neighbours-134';
+  for w in select * from (values
+      ('old',      v_nh - interval '40 days', v_nh - interval '20 days'),
+      ('straddle', v_nh - interval '12 days', v_nh - interval '3 days'),
+      ('day',      v_nh - interval '30 days', v_nh - interval '29 days'),
+      ('tail',     v_nh - interval '7 days',  v_nh + interval '1 hour'),
+      ('all',      null::timestamptz,         null::timestamptz)
+    ) x(name, s, e)
+  loop
+    foreach u in array array[v_u1, v_u2, null::uuid] loop
+      continue when u is null and w.s is null;   -- all-time over every user includes the throwaway users
+      insert into t134_snap select p_tag, 'stats|' || w.name || '|' || coalesce(u::text, 'any'),
+        coalesce((select jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text) from lorekit_usage_stats(u, w.s, w.e) x), '[]');
+      insert into t134_snap select p_tag, 'peak|' || w.name || '|' || coalesce(u::text, 'any'),
+        to_jsonb(lorekit_usage_memory_count_peak(u, w.s, w.e));
+      foreach b in array array['day', 'hour'] loop
+        insert into t134_snap select p_tag, 'read|' || b || '|' || w.name || '|' || coalesce(u::text, 'any'),
+          coalesce((select jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text) from lorekit_read_activity(u, b, w.s, w.e) x), '[]');
+      end loop;
+      if u is not null then
+        -- the whole keyset-paged run list, five rows a page
+        v_all := '[]'; v_ts := null; v_id := null;
+        loop
+          select coalesce(jsonb_agg(to_jsonb(x) order by x.last_seen desc, x.correlation_id desc), '[]')
+            into v_page from lorekit_usage_runs(u, w.s, w.e, v_ts, v_id, 5) x;
+          exit when jsonb_array_length(v_page) = 0;
+          v_all := v_all || v_page;
+          v_ts := (v_page -> -1 ->> 'last_seen')::timestamptz;
+          v_id := v_page -> -1 ->> 'correlation_id';
+        end loop;
+        insert into t134_snap values (p_tag, 'runs|' || w.name || '|' || u::text, v_all);
+      end if;
+    end loop;
+  end loop;
+
+  -- the run drill-down (stats filtered to one correlation id): run-22 straddles the 7-day
+  -- boundary (events i = 1100..1149, 9 minutes apart), run-3 is recent, run-110 is ~34 days old
+  foreach v_id in array array['run-22', 'run-3', 'run-110', 'dense-0', 'dense-100', 'dense-straddle'] loop
+    insert into t134_snap select p_tag, 'stats-corr|' || v_id,
+      coalesce((select jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text) from lorekit_usage_stats(v_u1, null, null, v_id) x), '[]');
+  end loop;
+
+  -- the run's session_kind in the memory graph
+  insert into t134_snap select p_tag, 'neighbours',
+    coalesce((select jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text)
+                from lorekit_memory_neighbours(v_u1, v_mem, 50) x where x.kind = 'run'), '[]');
+end;
+$f$;
+
+-- labels whose payload differs between two snapshots ('' = identical)
+create function pg_temp.t134_diff(p_a text, p_b text) returns text language sql as $f$
+  select coalesce(string_agg(coalesce(x.label, y.label), ', '), '')
+    from (select label, payload from t134_snap where tag = p_a) x
+    full join (select label, payload from t134_snap where tag = p_b) y on x.label = y.label
+   where x.payload is distinct from y.payload
+$f$;
+
+do $$
+declare
+  v_nh   timestamptz := date_trunc('hour', now());
+  v_u1   uuid := '00000000-0000-0000-0000-000000134a01';
+  v_u2   uuid := '00000000-0000-0000-0000-000000134a02';
+  v_u3   uuid := '00000000-0000-0000-0000-000000134a03';   -- heavy client
+  v_u4   uuid := '00000000-0000-0000-0000-000000134a04';   -- unique correlation id per call
+  v_u5   uuid := '00000000-0000-0000-0000-000000134a05';   -- older than the rollup's own horizon
+  v_mem  uuid;
+  v_raw  bigint;
+  v_n    bigint;
+  v_m    bigint;
+  v_res  jsonb;
+  v_msg  text;
+  v_raised boolean;
+  v_diff text;
+  v_i    int;
+  v_horizon timestamptz := date_trunc('hour', now() - interval '7 days', 'UTC');
+begin
+  insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at)
+  select '00000000-0000-0000-0000-000000000000', id, 'authenticated', 'authenticated', 'lk-mig-134-' || n || '@test.local', now(), now()
+    from (values (v_u1, 1), (v_u2, 2), (v_u3, 3), (v_u4, 4), (v_u5, 5)) t(id, n);
+
+  -- 6,000 events over ~37 days for u1/u2; sub-hour offsets so no two share a second.
+  insert into usage_events (user_id, plan_name, tool_name, scope_type, scope, auth_type, outcome, duration_ms,
+                            memory_count, result_count, correlation_id, client, kind, host, session_kind, created_at)
+  select case when i % 5 = 0 then v_u2 else v_u1 end,
+         'free',
+         (array['memory.read','memory.list','memory.search','memory.write','memory.archive','memory.usage','memory.list_archived','org.list'])[1 + i % 8],
+         (array['global','project','repo','branch',null])[1 + i % 5],
+         case when i % 11 = 0 then null else 'project::s' || (i % 9) end,
+         'api_key',
+         (array['ok','ok','ok','error','rate_limited','permission_denied'])[1 + i % 6],
+         case when i % 7 = 0 then null else 20 + i % 300 end,
+         case when i % 8 = 3 then 100 + i % 50 else null end,
+         case when i % 5 = 0 then null else i % 13 end,
+         case when i % 6 = 0 then 'run-' || (i / 50) else null end,
+         (array['dashboard','cli','mcp','api',null])[1 + (i / 3) % 5],
+         (array['lesson','rule',null])[1 + i % 3],
+         case when i % 4 = 0 then null else 'host-' || ((i * i) % 27) end,
+         case when i % 6 = 0 then (array['interactive','headless'])[1 + (i / 50) % 2] else null end,
+         v_nh - (i * interval '9 minutes') - ((i % 7) * interval '13 seconds')
+    from generate_series(1, 6000) i;
+
+  -- Bursts of six identical-tuple events inside one hour, so a rollup row carries event_count 6
+  -- (a reader that counts rollup ROWS instead of summing event_count must fail), plus a run that
+  -- is split by the 7-day boundary: four events in the hour that gets rolled up, six that stay raw.
+  insert into usage_events (user_id, tool_name, scope_type, scope, auth_type, outcome, duration_ms, memory_count,
+                            result_count, correlation_id, client, kind, host, session_kind, created_at)
+  select v_u1, (array['memory.read','memory.search'])[1 + h % 2], 'repo', 'project::dense', 'api_key', 'ok', 10 + k,
+         case when h % 2 = 1 and k = 3 then 200 + h % 40 else null end, k,
+         case when h % 3 = 0 then 'dense-' || (h / 3) else null end, 'mcp', 'lesson', 'host-dense',
+         case when h % 3 = 0 then 'headless' else null end,
+         v_nh - interval '35 days' + h * interval '1 hour' + (4 + k) * interval '1 minute'
+    from generate_series(0, 719) h, generate_series(1, 6) k;
+  insert into usage_events (user_id, tool_name, scope_type, scope, auth_type, outcome, duration_ms,
+                            result_count, correlation_id, client, kind, host, session_kind, created_at)
+  select v_u1, 'memory.read', 'repo', 'project::dense', 'api_key', 'ok', 7, g, 'dense-straddle', 'mcp', 'lesson',
+         'host-dense', 'interactive', v_nh - interval '7 days' + (g - 5) * interval '6 minutes'
+    from generate_series(1, 10) g;
+
+  -- AC-4 fixtures. u3: 20,000 events from one client in ~22 hours, 12 distinct tuples per hour.
+  insert into usage_events (user_id, tool_name, scope_type, scope, auth_type, outcome, duration_ms, result_count, client, host, created_at)
+  select v_u3, (array['memory.read','memory.list','memory.write'])[1 + g % 3], 'repo',
+         'repo::o/r' || (g % 2), 'api_key', 'ok', 10, 1, 'api', 'h' || ((g / 3) % 2),
+         v_nh - interval '20 days' + g * interval '4 seconds'
+    from generate_series(1, 20000) g;
+  -- u4: 500 calls in one hour, each with its own correlation id.
+  insert into usage_events (user_id, tool_name, auth_type, outcome, result_count, correlation_id, created_at)
+  select v_u4, 'memory.read', 'api_key', 'ok', 1, 'uniq-' || lpad(g::text, 4, '0'),
+         v_nh - interval '15 days' + g * interval '5 seconds'
+    from generate_series(1, 500) g;
+  -- u5: older than the rollup's 200-day horizon.
+  insert into usage_events (user_id, tool_name, auth_type, outcome, created_at)
+  values (v_u5, 'memory.read', 'api_key', 'ok', v_nh - interval '250 days');
+
+  -- A memory credited in an old run, the run on the 7-day boundary and a recent run.
+  insert into memories (user_id, scope, key, value) values (v_u1, 'global', 'neighbours-134', 'v')
+    returning id into v_mem;
+  insert into memory_citations (user_id, cited_memory_id, correlation_id, created_at)
+  select v_u1, v_mem, c, now() from unnest(array['run-3', 'run-22', 'run-110', 'dense-straddle', 'dense-100']) c;
+
+  select count(*) into v_raw from usage_events;
+  perform pg_temp.t134_snapshot('before');
+  assert (select count(*) > 60 from t134_snap where tag = 'before'),
+    '134 AC-1: the snapshot must cover many reader calls';
+  assert (select count(*) > 0 from t134_snap where tag = 'before' and label like 'runs|%' and jsonb_array_length(payload) > 0),
+    '134 AC-1: the fixture must produce runs, or the runs comparison proves nothing';
+  assert (select jsonb_array_length(payload) > 0 from t134_snap where tag = 'before' and label = 'neighbours'),
+    '134 AC-1: the neighbours fixture must return a run row';
+
+  -- AC-5: the migration alone moved no data, and each reader equals an independent
+  -- aggregate over the raw rows (so a wrong view rewrite cannot hide behind a before/after match).
+  assert (select rolled_through = '-infinity' and purged_through = '-infinity' from usage_rollup_state),
+    '134 AC-5: the watermarks must start at -infinity';
+  assert (select count(*) = 0 from usage_events_hourly), '134 AC-5: the rollup must start empty';
+  assert (select count(*) = v_raw from usage_events), '134 AC-5: no usage_events row may be touched by the migration';
+  select sum(event_count), (select count(*) from usage_events where user_id = v_u1)
+    into v_n, v_m from lorekit_usage_stats(v_u1, null, null);
+  assert v_n = v_m, format('134 AC-5: stats events %s must equal raw rows %s', v_n, v_m);
+  select sum(record_count), (select coalesce(sum(result_count), 0) from usage_events where user_id = v_u1)
+    into v_n, v_m from lorekit_usage_stats(v_u1, null, null);
+  assert v_n = v_m, format('134 AC-5: stats records %s must equal raw result_count %s', v_n, v_m);
+  select sum(total_duration_ms), (select coalesce(sum(duration_ms), 0) from usage_events where user_id = v_u1)
+    into v_n, v_m from lorekit_usage_stats(v_u1, null, null);
+  assert v_n = v_m, format('134 AC-5: stats duration %s must equal raw duration %s', v_n, v_m);
+  assert lorekit_usage_memory_count_peak(v_u1, null, null) = (select max(memory_count) from usage_events where user_id = v_u1),
+    '134 AC-5: the peak must equal the raw max(memory_count)';
+  assert (select jsonb_array_length(payload) from t134_snap where tag = 'before' and label = 'runs|all|' || v_u1::text)
+         = (select count(distinct correlation_id) from usage_events where user_id = v_u1 and correlation_id is not null),
+    '134 AC-5: the run list must have one row per distinct correlation id';
+  perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
+  assert (select coalesce(sum(count), 0) from lorekit_read_activity(v_u1, 'day', null, null))
+         = (select coalesce(sum(result_count), 0) from usage_events
+             where user_id = v_u1 and tool_name in ('memory.read', 'memory.list', 'memory.search', 'memory.list_archived')
+               and client is distinct from 'dashboard'),
+    '134 AC-5: read activity must equal the raw read records outside the dashboard';
+
+  -- AC-2: a rollup that disagrees with the raw rows aborts the job and deletes nothing.
+  assert (select count(*) > 0 from lorekit_usage_rollup_verify(date_trunc('hour', now() - interval '60 days', 'UTC'), v_horizon)),
+    '134 AC-2: verify must report the raw rows the (still empty) rollup is missing';
+  insert into usage_events_hourly (bucket, user_id, tool_name, outcome, event_count, result_count, duration_ms, first_seen, last_seen)
+  select date_trunc('hour', e.created_at, 'UTC'), e.user_id, e.tool_name, e.outcome, 1, 0, 0, e.created_at, e.created_at
+    from usage_events e where e.user_id = v_u1 order by e.created_at limit 1;
+  v_raised := false;
+  begin
+    perform lorekit_usage_rollup_run(interval '7 days', interval '200 days', 1000000);
+  exception when others then
+    v_raised := true; v_msg := sqlerrm;
+  end;
+  assert v_raised and v_msg like '%verification failed%',
+    format('134 AC-2: the job must raise a verification error on a corrupt rollup, got %L', v_msg);
+  assert (select count(*) = v_raw from usage_events), '134 AC-2: a failed verification must delete no raw row';
+  assert (select count(*) = 1 from usage_events_hourly), '134 AC-2: a failed run must leave no partial rollup behind';
+  assert (select purged_through = '-infinity' and rolled_through = '-infinity' from usage_rollup_state),
+    '134 AC-2: a failed run must not move the watermarks';
+  perform pg_temp.t134_snapshot('after-failed-run');
+  v_diff := pg_temp.t134_diff('before', 'after-failed-run');
+  assert v_diff = '', format('134 AC-2: readers must be unchanged after a failed run, differ: %s', v_diff);
+  delete from usage_events_hourly;
+
+  -- AC-3 + AC-1: roll the backlog up in chunks of thirty days; at every step the readers
+  -- return what they returned with every row raw.
+  v_i := 0;
+  loop
+    v_i := v_i + 1;
+    assert v_i < 200, '134 AC-3: the backlog must clear in a bounded number of chunks';
+    v_res := lorekit_usage_rollup_run(interval '7 days', interval '200 days', 720);
+    perform pg_temp.t134_snapshot('step');
+    v_diff := pg_temp.t134_diff('before', 'step');
+    assert v_diff = '', format('134 AC-1: readers must not change while the backlog is rolled up (chunk %s), differ: %s', v_i, v_diff);
+    delete from t134_snap where tag = 'step';
+    exit when (v_res->>'rolled_through')::timestamptz >= v_horizon;
+  end loop;
+  assert v_i > 1, '134 AC-3: the fixture backlog must need more than one 30-day chunk';
+
+  perform pg_temp.t134_snapshot('after');
+  v_diff := pg_temp.t134_diff('before', 'after');
+  assert v_diff = '', format('134 AC-1: every reader must return the same answer from the rollup, differ: %s', v_diff);
+  assert (select purged_through = v_horizon and rolled_through = v_horizon from usage_rollup_state),
+    '134 AC-3: the watermarks must end at the 7-day horizon';
+  assert (select count(*) = 0 from usage_events where created_at < v_horizon),
+    '134 AC-3: no raw row older than 7 days may remain once the job has caught up';
+  assert (select count(*) > 0 from usage_events where created_at >= v_horizon), '134 AC-3: the 7-day tail must stay raw';
+  assert (select count(*) > 0 from usage_events_hourly where user_id = v_u1), '134 AC-1: the history must now live in the rollup';
+
+  -- AC-3: another run is a no-op, and rows that sit in the "wrong" table are not counted twice.
+  v_res := lorekit_usage_rollup_run();
+  assert (v_res->>'built_rows')::bigint = 0 and (v_res->>'raw_deleted')::bigint = 0,
+    format('134 AC-3: a second run must build and delete nothing, got %s', v_res);
+  insert into usage_events (user_id, tool_name, auth_type, outcome, result_count, created_at)
+    values (v_u1, 'memory.read', 'api_key', 'ok', 1000000, v_nh - interval '20 days');          -- raw below the watermark
+  insert into usage_events_hourly (bucket, user_id, tool_name, outcome, event_count, result_count, duration_ms, first_seen, last_seen)
+    values (date_trunc('hour', v_nh - interval '1 hour'), v_u1, 'memory.read', 'ok', 999, 999, 0, now(), now());  -- rollup above it
+  perform pg_temp.t134_snapshot('overlap');
+  v_diff := pg_temp.t134_diff('after', 'overlap');
+  assert v_diff = '', format('134 AC-3: a raw row below the watermark and a rollup row above it must be ignored, differ: %s', v_diff);
+  delete from usage_events where result_count = 1000000;
+  delete from usage_events_hourly where event_count = 999;
+
+  -- AC-3: the rollup keeps to its 200 days (u5's 250-day-old event is gone from both).
+  assert (select count(*) = 0 from usage_events_hourly where bucket < now() - interval '200 days'),
+    '134 AC-3: no rollup row may be older than 200 days';
+  assert not exists (select 1 from usage_events where user_id = v_u5),
+    '134 AC-3: the 250-day-old raw row must have been rolled up and deleted';
+
+  -- AC-4: a heavy client compresses; a unique-id-per-call client is capped.
+  select count(*), coalesce(sum(event_count), 0) into v_m, v_n from usage_events_hourly where user_id = v_u3;
+  assert v_n = 20000, format('134 AC-4: every one of u3''s 20,000 events must be counted, got %s', v_n);
+  assert v_m <= 300 and v_n / v_m >= 50,
+    format('134 AC-4: 20,000 events of one client must compress to a few hundred rows, got %s rows', v_m);
+  select count(*), coalesce(sum(event_count), 0), count(distinct correlation_id)
+    into v_m, v_n, v_i from usage_events_hourly where user_id = v_u4;
+  assert v_n = 500, format('134 AC-4: every one of u4''s 500 events must still be counted, got %s', v_n);
+  assert v_i = 50 and v_m <= 51,
+    format('134 AC-4: 500 unique correlation ids in one hour must keep 50 ids and one folded row, got %s ids in %s rows', v_i, v_m);
+  assert (select event_count = 450 from usage_events_hourly where user_id = v_u4 and correlation_id is null),
+    '134 AC-4: the 450 events past the cap must fold into one uncorrelated row';
+
+  -- AC-6: nothing here is reachable from the API roles; the job and the check are service-role only.
+  assert not has_table_privilege('anon', 'usage_events_hourly', 'select')
+     and not has_table_privilege('authenticated', 'usage_events_hourly', 'select'),
+    '134 AC-6: anon and authenticated must not read the rollup';
+  assert not has_table_privilege('anon', 'usage_rollup_state', 'select')
+     and not has_table_privilege('authenticated', 'usage_rollup_state', 'select'),
+    '134 AC-6: anon and authenticated must not read the watermarks';
+  assert not has_table_privilege('anon', 'usage_events_all', 'select')
+     and not has_table_privilege('authenticated', 'usage_events_all', 'select'),
+    '134 AC-6: anon and authenticated must not read the view';
+  assert (select bool_and(relrowsecurity) from pg_class where relname in ('usage_events_hourly', 'usage_rollup_state')),
+    '134 AC-6: both new tables must have row level security on';
+  assert not has_function_privilege('anon', 'lorekit_usage_rollup_run(interval, interval, integer)', 'execute')
+     and not has_function_privilege('authenticated', 'lorekit_usage_rollup_run(interval, interval, integer)', 'execute')
+     and has_function_privilege('service_role', 'lorekit_usage_rollup_run(interval, interval, integer)', 'execute'),
+    '134 AC-6: only service_role may run the rollup job';
+  assert not has_function_privilege('anon', 'lorekit_usage_rollup_verify(timestamptz, timestamptz)', 'execute')
+     and not has_function_privilege('authenticated', 'lorekit_usage_rollup_verify(timestamptz, timestamptz)', 'execute')
+     and has_function_privilege('service_role', 'lorekit_usage_rollup_verify(timestamptz, timestamptz)', 'execute'),
+    '134 AC-6: only service_role may run the equality check';
+  assert has_function_privilege('authenticated', 'lorekit_usage_stats(uuid, timestamptz, timestamptz, text)', 'execute')
+     and has_function_privilege('authenticated', 'lorekit_usage_runs(uuid, timestamptz, timestamptz, timestamptz, text, integer)', 'execute')
+     and not has_function_privilege('anon', 'lorekit_read_activity(uuid, text, timestamptz, timestamptz, text, text[])', 'execute'),
+    '134 AC-6: the readers must keep the grants they had';
+
+  -- AC-7: the maintenance scheduler carries the rollup job beside the purges, and the
+  -- 90-day usage_events purge still works as the backstop (it deletes what the job has not reached).
+  assert pg_get_functiondef('lorekit_schedule_maintenance()'::regprocedure) like '%lorekit-rollup-usage-events%'
+     and pg_get_functiondef('lorekit_schedule_maintenance()'::regprocedure) like '%5 */6 * * *%'
+     and pg_get_functiondef('lorekit_schedule_maintenance()'::regprocedure) like '%lorekit_usage_rollup_run()%'
+     and pg_get_functiondef('lorekit_schedule_maintenance()'::regprocedure) like '%lorekit-purge-old-usage-events%'
+     and pg_get_functiondef('lorekit_schedule_maintenance()'::regprocedure) like '%lorekit-purge-old-memory-read-daily%'
+     and pg_get_functiondef('lorekit_schedule_maintenance()'::regprocedure) like '%lorekit-purge-rate-limit-counters%',
+    '134 AC-7: the scheduler must schedule the rollup job and keep the three existing ones';
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform lorekit_schedule_maintenance();
+    perform lorekit_schedule_maintenance();
+    assert (select count(*) = 1 from cron.job where jobname = 'lorekit-rollup-usage-events'),
+      '134 AC-7: the rollup job must be scheduled exactly once';
+    assert (select command like '%lorekit_usage_rollup_run()%' and schedule = '5 */6 * * *' from cron.job
+             where jobname = 'lorekit-rollup-usage-events'),
+      '134 AC-7: the job must call the rollup run every six hours';
+    assert (select schedule = '0 2 * * *' from cron.job where jobname = 'lorekit-purge-old-usage-events'),
+      '134 AC-7: the 90-day usage_events purge must stay scheduled daily at 02:00';
+  end if;
+  insert into usage_events (user_id, tool_name, auth_type, outcome, created_at)
+    values (v_u2, 'memory.read', 'api_key', 'ok', now() - interval '91 days');
+  v_n := lorekit_purge_old_usage_events();
+  assert v_n >= 1, format('134 AC-7: the 90-day backstop purge must still delete a row it reaches, deleted %s', v_n);
+  assert not exists (select 1 from usage_events where user_id = v_u2 and created_at < now() - interval '90 days'),
+    '134 AC-7: no raw row older than 90 days may survive the backstop purge';
+end;
+$$;
+
 rollback;
 
 \echo 'migrations.test.sql: all assertions passed'
