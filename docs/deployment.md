@@ -252,6 +252,16 @@ Functions served and smoke-tested), the staged web build's e2e, and, after the
 deploy, `smoke-production` with automatic rollback. A previous shared `preview`
 project was deleted; migrations and functions now go to production directly.
 
+#### Atelier production receipt
+
+After `Deploy` goes green, Atelier reads the push run for the exact merge SHA.
+Its receipt says whether the API and web deployed or were skipped, lists the
+migration IDs confirmed by the database push log, and reports production smoke
+and both rollback jobs. If neither surface deployed, the check returns `skip`
+internally and Atelier leaves its normal PR comment unchanged. Missing evidence
+is unconfirmed and appears under `Degraded:`. The check only reads GitHub Actions;
+it does not run new production probes or trigger a rollout or rollback.
+
 #### Which halves run (change detection + manual override)
 
 A `changes` job diffs the merge and gates the two halves independently: the API chain (`deploy-production`) runs only when API paths changed, and the web chain (`stage-web-production` → `promote-web-production`) only when web paths changed. A docs-only merge deploys
