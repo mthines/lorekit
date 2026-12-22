@@ -222,6 +222,17 @@ are:
   third of the runaway token, and at most ~150k invocations a month per token,
   so the project fits its quota with the heavy token capped.
 
+### Rolling back 00133
+
+`supabase/rollbacks/00133_token_rate_limits.down.sql` undoes the migration by hand
+(it is not in `supabase/migrations/`, so `db push` never applies it): it restores
+the `(user_id, window_start)` primary key, drops `window_seconds`, the new
+`plans` / `user_limits` columns and `lorekit_check_token_rate_limit`, and puts the
+five redefined functions back. Revert the edge code first; until then the check
+fails open. The per-token counters and any `token_requests_per_*` overrides are
+lost. It was checked to restore the exact pre-00133 schema on PostgreSQL 16 and to
+be safe to run twice.
+
 ### Costs and limits of the design
 
 - **A refused request is still an edge invocation.** The 429 saves database work
