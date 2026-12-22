@@ -1,0 +1,6 @@
+version: 1
+checks:
+  - name: production-receipt
+    at: deliver.after-pipeline
+    run: "node .agents/aw/scripts/production-receipt.mjs {repo} {merge_sha}"
+    on_fail: report
