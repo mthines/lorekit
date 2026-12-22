@@ -134,7 +134,10 @@ select lorekit_schedule_maintenance();
 -- CLUSTER or VACUUM FULL: inside one transaction those still copy the tuples
 -- this very transaction just deleted (they count as "recently dead"), so the
 -- file would not shrink. The lock is taken first and retried on a lock timeout,
--- like 00130's index drops: 20 attempts, 3 s apart, then the deploy fails loudly.
+-- like 00130's index drops: 20 attempts, 3 s apart (~80 s), then the deploy fails loudly.
+-- A writer (lorekit_record_memory_reads) holds FOR UPDATE on the memories rows it
+-- counts and then waits on our lock, while our re-insert's foreign-key check needs
+-- FOR KEY SHARE on those same rows: a deadlock, so it is retried like a lock timeout.
 -- The 35 days is the function default above; keep the two in step.
 do $$
 declare
@@ -153,13 +156,13 @@ begin
       drop table memory_read_daily_keep;
       v_done := true;
       exit;
-    exception when lock_not_available then
+    exception when lock_not_available or deadlock_detected then
       perform pg_sleep(3);
     end;
   end loop;
 
   if not v_done then
-    raise exception 'could not purge memory_read_daily: the table stayed locked for ~60 s';
+    raise exception 'could not purge memory_read_daily: the table stayed locked for ~80 s';
   end if;
 end;
 $$;
