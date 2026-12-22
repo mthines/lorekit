@@ -11,6 +11,7 @@ stages:
     approval:
       wait_for: []
     rollback:
+      # 00136 only. Replace this witness before testing another migration's plan.
       test: bash supabase/tests/internal-routine-grants.check.sh rollback
 checks: []
 human: []

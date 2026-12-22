@@ -1,19 +1,32 @@
 #!/usr/bin/env bash
-# Uses a fresh PostgreSQL cluster with pgvector and no network listener.
+# Uses a fresh PostgreSQL cluster with pgvector and pg_cron and no network listener.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+migration=supabase/migrations/00136_internal_routine_grants.sql
+if [[ ${1:-} == rollback ]]; then
+  : "${ROLLBACK_PLAN:?Atelier must provide the rollback plan}"
+  if [[ -n ${ROLLBACK_PR:-} ]]; then
+    changed=$(gh pr diff "$ROLLBACK_PR" --name-only)
+  else
+    changed=$(git diff origin/main...HEAD --name-only)
+  fi
+  if [[ $(printf '%s\n' "$changed" | sed -n '/^supabase\/migrations\/.*\.sql$/p') != "$migration" ]]; then
+    echo 'This rollback witness only supports 00136; configure a witness for the migrations in this PR.' >&2
+    exit 1
+  fi
+fi
 pgbin=${PGBIN:-$(pg_config --bindir)}
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/lorekit-00136.XXXXXX")
 trap '"$pgbin/pg_ctl" -D "$scratch/data" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$scratch"' EXIT
 "$pgbin/initdb" -D "$scratch/data" -U postgres -A trust >/dev/null
-"$pgbin/pg_ctl" -D "$scratch/data" -o "-h '' -k $scratch" -l "$scratch/postgres.log" start >/dev/null
+"$pgbin/pg_ctl" -D "$scratch/data" -o "-h '' -k $scratch -c shared_preload_libraries=pg_cron -c cron.launch_active_jobs=off" -l "$scratch/postgres.log" start >/dev/null
 sql() {
   "$pgbin/psql" -X -h "$scratch" -p 5432 -U postgres -d postgres -q -v ON_ERROR_STOP=1 "$@"
 }
 sql -f supabase/tests/bare-postgres-bootstrap.sql
+sql -c 'create extension pg_cron'
 # Supabase also grants EXECUTE directly to the API roles, independently of PUBLIC.
 sql -c 'alter default privileges in schema public grant execute on functions to anon, authenticated, service_role'
-migration=supabase/migrations/00136_internal_routine_grants.sql
 shopt -s nullglob
 for file in supabase/migrations/[0-9]*.sql; do
   [[ "$file" < "$migration" ]] || break
@@ -22,7 +35,6 @@ done
 
 test_sql=supabase/tests/internal-routine-grants.sql
 if [[ ${1:-} == rollback ]]; then
-  : "${ROLLBACK_PLAN:?Atelier must provide the rollback plan}"
   # Dump the entire fixture, including ACLs, before and after the rollback.
   dump() {
     "$pgbin/pg_dump" -h "$scratch" -p 5432 -U postgres -d postgres --restrict-key=lorekit00136

@@ -10,13 +10,11 @@ begin
     assert not has_function_privilege('authenticated', routine, 'execute'), format('authenticated can execute %s', routine);
     assert has_function_privilege('service_role', routine, 'execute'), format('service_role cannot execute %s', routine);
   end loop;
-  if exists (select 1 from pg_extension where extname = 'pg_cron') then
-    assert exists (
-      select 1 from cron.job
-      where jobname = 'lorekit-purge-rate-limit-counters'
-        and has_function_privilege(username, 'public.lorekit_purge_rate_limit_counters(interval)', 'execute')
-    ), 'the scheduled purge must keep EXECUTE';
-  end if;
+  assert exists (
+    select 1 from cron.job
+    where jobname = 'lorekit-purge-rate-limit-counters'
+      and has_function_privilege(username, 'public.lorekit_purge_rate_limit_counters(interval)', 'execute')
+  ), 'the scheduled purge must keep EXECUTE';
   assert has_function_privilege('anon', 'public.lorekit_blog_like(text,integer)', 'execute'),
     'anonymous blog likes must keep EXECUTE';
 end;
