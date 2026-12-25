@@ -190,7 +190,7 @@ describe('corsResponseHeaders', () => {
       // cross-origin caller that cannot read one or send the other cannot
       // revalidate `GET /memories`.
       expect(headers['Access-Control-Expose-Headers']).toBe(
-        'traceparent, ETag, X-LoreKit-Dry-Run, X-LoreKit-User-Id',
+        'traceparent, ETag, Retry-After, X-LoreKit-Dry-Run, X-LoreKit-User-Id',
       );
       expect(headers['Access-Control-Max-Age']).toBe('86400');
       // Access-Control-Allow-Origin is origin-dependent, so the response MUST
