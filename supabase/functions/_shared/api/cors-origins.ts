@@ -107,7 +107,8 @@ function isVercelPreviewOrigin(origin: string): boolean {
 // dry-run acknowledgement so a client can confirm no-op execution, plus the
 // caller's own account id (`X-LoreKit-User-Id`) — an exposed header is the only
 // kind a browser can read at all, so a value the router sets but does not list
-// here is invisible to the dashboard.
+// here is invisible to the browser. Expose `Retry-After` so a browser can
+// pause polling until the rate limit resets.
 //
 // `ETag` and `If-None-Match` are the two halves of a conditional GET
 // (`GET /memories`, see conditional-get.ts): the server names the list's
@@ -125,7 +126,7 @@ function isVercelPreviewOrigin(origin: string): boolean {
 const STATIC_CORS_HEADERS: Readonly<Record<string, string>> = {
   'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type, If-None-Match, traceparent, tracestate, X-LoreKit-Dry-Run, X-LoreKit-Client, X-LoreKit-Correlation-Id, X-LoreKit-Session-Kind',
-  'Access-Control-Expose-Headers': 'traceparent, ETag, X-LoreKit-Dry-Run, X-LoreKit-User-Id',
+  'Access-Control-Expose-Headers': 'traceparent, ETag, Retry-After, X-LoreKit-Dry-Run, X-LoreKit-User-Id',
   'Access-Control-Max-Age': '86400',
   'Vary': 'Origin',
 };

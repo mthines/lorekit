@@ -430,7 +430,7 @@ Archiving a lesson frees cap headroom immediately. Service-role / CI tokens are 
 
 When the cap is hit, `memory.write` returns a tool error (see below) telling you
 to archive or delete first — you can act on it and retry.
-Rate-limited requests receive HTTP 429 with a `Retry-After` header.
+Rate-limited requests receive HTTP 429 with a `Retry-After` header. REST clients on allowed browser origins can read that header and should wait at least that many seconds before retrying.
 The per-token limits are counted per API token, on REST and MCP alike, so one
 polling script cannot spend another token's budget. A daily refusal clears at
 00:00 UTC (its `Retry-After` says when); poll less often or cache instead of retrying.
