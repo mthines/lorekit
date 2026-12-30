@@ -84,10 +84,9 @@ const LIKE_ESCAPE_RE = /[%_\\]/g;
  * and the `GET /memories` `q` filter must escape identically — an unescaped `%`
  * silently turns an as-you-type filter into a match-everything wildcard.
  *
- * `*` is deliberately NOT escaped: PostgREST translates `*` to `%` only for the
- * quantified `like(any)` / `like(all)` forms (`T.map star val` in
- * `SqlFragment.hs`), never for the plain `ilike` this module emits, so a
- * literal asterisk stays literal.
+ * `*` is not escaped here: the needle also feeds SQL function parameters, where
+ * it is an ordinary character. PostgREST does rewrite it to `%` in a `like` /
+ * `ilike` filter, which {@link patternClause} avoids for the filter tree.
  */
 export function likeNeedle(raw: string | undefined | null): string | null {
   if (!raw) return null;
@@ -132,21 +131,43 @@ export function ilikeClause(
   return `${field}.${negate ? 'not.ilike' : 'ilike'}.${quoteFilterValue(pattern)}`;
 }
 
+/** POSIX regex metacharacters. */
+const REGEX_SPECIAL_RE = /[.^$*+?()[\]{}|\\]/g;
+
+/**
+ * The clause behind the four pattern operators.
+ *
+ * PostgREST reads `*` in a `like` / `ilike` operand as `%`, and no escape
+ * survives that rewrite (`\*` becomes `\%`, a literal percent sign). A value
+ * carrying one is therefore matched as an escaped, case-insensitive regex.
+ */
+function patternClause(
+  field: string,
+  raw: string,
+  { prefix = true, suffix = true, negate = false }: { prefix?: boolean; suffix?: boolean; negate?: boolean } = {},
+): string {
+  if (!raw.includes('*')) {
+    // A `%` the user typed is data, not a wildcard.
+    const needle = raw.replace(LIKE_ESCAPE_RE, (ch) => `\\${ch}`);
+    return ilikeClause(field, needle, { prefix, suffix, negate });
+  }
+  const regex = `${prefix ? '' : '^'}${raw.replace(REGEX_SPECIAL_RE, '\\$&')}${suffix ? '' : '$'}`;
+  return `${field}.${negate ? 'not.imatch' : 'imatch'}.${quoteFilterValue(regex)}`;
+}
+
 /** Serialise a single leaf condition, or `null` if its field is not allowed. */
 function conditionToString(c: FilterCondition): string | null {
   if (!ALLOWED_FILTER_FIELDS.has(c.field)) return null;
   const raw = c.value ?? '';
   // Equality compares the value verbatim, so it is quoted but NOT LIKE-escaped.
   const exact = quoteFilterValue(raw);
-  // The pattern operators do both: a `%` the user typed is data, not a wildcard.
-  const needle = raw.replace(LIKE_ESCAPE_RE, (ch) => `\\${ch}`);
   switch (c.op) {
     case 'is':               return `${c.field}.eq.${exact}`;
     case 'is_not':           return `${c.field}.neq.${exact}`;
-    case 'contains':         return ilikeClause(c.field, needle);
-    case 'does_not_contain': return ilikeClause(c.field, needle, { negate: true });
-    case 'starts_with':      return ilikeClause(c.field, needle, { prefix: false });
-    case 'ends_with':        return ilikeClause(c.field, needle, { suffix: false });
+    case 'contains':         return patternClause(c.field, raw);
+    case 'does_not_contain': return patternClause(c.field, raw, { negate: true });
+    case 'starts_with':      return patternClause(c.field, raw, { prefix: false });
+    case 'ends_with':        return patternClause(c.field, raw, { suffix: false });
     case 'is_set':           return `${c.field}.not.is.null`;
     case 'is_not_set':       return `${c.field}.is.null`;
     default:                 return null;

@@ -237,6 +237,36 @@ describe('serializeFilterGroup', () => {
   });
 });
 
+// PostgREST reads `*` in a `like`/`ilike` operand as `%`, and no escape survives
+// that rewrite, so a value carrying one is matched as an escaped regex instead.
+describe('serializeFilterGroup — a literal asterisk', () => {
+  it.each([
+    ['contains', String.raw`key.imatch."a\\*b"`],
+    ['does_not_contain', String.raw`key.not.imatch."a\\*b"`],
+    ['starts_with', String.raw`key.imatch."^a\\*b"`],
+    ['ends_with', String.raw`key.imatch."a\\*b$"`],
+  ] as const)('literal asterisk: %s matches the text, not a wildcard', (op, expected) => {
+    expect(serializeFilterGroup({ field: 'key', op, value: 'a*b' })).toEqual([expected]);
+  });
+
+  it('literal asterisk: every other regex character in the same value is literal too', () => {
+    const value = String.raw`*.^$+?()[]{}|\%_"`;
+    const [clause] = serializeFilterGroup({ field: 'value', op: 'contains', value });
+    // Undo the logic-tree quoting the way PostgREST does, then run the regex.
+    const regex = new RegExp(clause!.slice('value.imatch."'.length, -1).replace(/\\(.)/g, '$1'), 'i');
+    expect(regex.source.length).toBeGreaterThan(value.length);
+    expect(regex.test(`before ${value} after`)).toBe(true);
+    for (let i = 0; i < value.length; i++) {
+      expect(regex.test(value.slice(0, i) + 'Z' + value.slice(i + 1))).toBe(false);
+    }
+  });
+
+  it('literal asterisk: equality and values without one keep their operators', () => {
+    expect(serializeFilterGroup({ field: 'key', op: 'is', value: 'a*b' })).toEqual(['key.eq."a*b"']);
+    expect(serializeFilterGroup({ field: 'key', op: 'contains', value: 'a.b' })).toEqual(['key.ilike."%a.b%"']);
+  });
+});
+
 describe('likeNeedle', () => {
   it('returns null for absent or whitespace-only input, meaning "no filter"', () => {
     expect(likeNeedle(undefined)).toBeNull();

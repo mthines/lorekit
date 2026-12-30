@@ -349,6 +349,34 @@ describe.skipIf(SKIP)('LoreKit memories API — smoke tests (integration)', { ti
     expect(keys).not.toContain(KEY_A);
   });
 
+  // 7c2. `*` in a pattern filter is text, not a wildcard ─────────────────────
+  it('POST /memories/search — a `*` in a pattern filter matches only a literal `*`', async () => {
+    const star = NS.name('star-literal');
+    const decoy = NS.name('star-decoy');
+    for (const [key, value] of [[star, 'a*b (v1.0)? tail'], [decoy, 'aXXb (v1x0) tail']]) {
+      const created = await api('POST', '/', { scope: SCOPE, key, value });
+      expect(created.status, JSON.stringify(created.data)).toBe(201);
+    }
+    const matching = async (op: string, value: string) => {
+      const { status, data } = await api('POST', '/search', {
+        filter: {
+          and: [
+            { field: 'scope', op: 'is', value: SCOPE },
+            { or: [{ field: 'key', op: 'is', value: star }, { field: 'key', op: 'is', value: decoy }] },
+            { field: 'value', op, value },
+          ],
+        },
+      });
+      expect(status, JSON.stringify(data)).toBe(200);
+      return ((data as JsonObj).entries as JsonObj[]).map((e) => e.key).sort();
+    };
+    expect(await matching('contains', 'A*B (v1.0)?')).toEqual([star]);
+    expect(await matching('starts_with', 'a*')).toEqual([star]);
+    expect(await matching('ends_with', '? tail')).toEqual([star]);
+    expect(await matching('ends_with', '*b (v1.0)? tail')).toEqual([star]);
+    expect(await matching('does_not_contain', 'a*b')).toEqual([decoy]);
+  });
+
   // 7d. filter that matches nothing ───────────────────────────────────────────
   it('POST /memories/search — filter with no matches returns an empty page', async () => {
     const { status, data } = await api('POST', '/search', {
