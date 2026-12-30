@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { migrate } from '../src/commands/migrate.mjs';
 import { createLocalStore } from '../src/store/local.mjs';
+import { cacheDirFor } from '../src/store/cached.mjs';
 import { setWriters } from '../src/shared/util.mjs';
 
 function tmpDir() {
@@ -52,6 +53,19 @@ function withHome(home, fn) {
       else process.env.LOREKIT_STORE = prevStore;
     });
 }
+
+test('migrate leaves the hosted cache mirror under the source home behind', async () => {
+  const src = await seedSource();
+  const mirror = path.join(cacheDirFor(src, 'https://ref.supabase.co/functions/v1/mcp', 'lk_rw_test'), 'store');
+  await createLocalStore(mirror).write({ scope: 'global', key: 'hosted-copy', value: 'h' });
+  const home = tmpDir();
+
+  await withHome(home, () => quiet(() => migrate({ from: src, to: 'home', apply: true, dir: tmpDir() })));
+
+  const dest = createLocalStore(home);
+  assert.equal(dest.getEntry({ scope: 'global', key: 'g1' }).value, 'gv');
+  assert.equal(dest.getEntry({ scope: 'global', key: 'hosted-copy' }), null);
+});
 
 test('migrate --to home: dry-run writes nothing, --yes applies, re-run is idempotent', async () => {
   const src = await seedSource();

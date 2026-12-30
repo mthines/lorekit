@@ -48,6 +48,8 @@ function collectEntries(base) {
     for (const e of names) {
       const p = path.join(dir, e.name);
       if (e.isDirectory()) {
+        // `<home>/cache/` mirrors hosted records (cached.mjs), not local lore.
+        if (dir === base && e.name === 'cache') continue;
         walk(p);
       } else if (e.name.endsWith('.md')) {
         try {

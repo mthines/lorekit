@@ -905,7 +905,9 @@ lorekit migrate --from .lore --to project --yes   # force all entries into the p
 
 Dry-run (preview) by default; `--yes` (or `--apply`) applies. Idempotent — a
 re-run is a no-op. It reads LoreKit's own on-disk format only (it does **not**
-import persistent-memory's `~/.agent-memory/<bucket>/` format).
+import persistent-memory's `~/.agent-memory/<bucket>/` format). The `cache/`
+folder directly under `<path>` holds copies of hosted records and is not
+migrated.
 
 #### `--to remote` — bring your local lessons up
 

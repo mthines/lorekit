@@ -71,10 +71,12 @@ as-you-type filter into a match-everything wildcard.
 double-quotes the finished value, which is how PostgREST's URL grammar carries
 a reserved character (`,` `.` `:` `()`); `ilikeClause` composes the two so the
 `GET /memories?q=` filter and a `contains` condition of a `FilterGroup` cannot
-encode differently. Do NOT percent-encode instead: every expression reaches the
-wire through postgrest-js `.or()`, i.e. `URLSearchParams.append`, which
-re-encodes the `%` — a hand-written `%2C` arrives as the literal text `%2C` and
-matches nothing. Quoting is only valid INSIDE a logic tree; a top-level filter
+encode differently. `ilikeClause` alone does not keep `*` literal (PostgREST
+rewrites it to `%`); user input that may carry one goes through
+`serializeFilterGroup`, which sends it as an escaped regex. Do NOT
+percent-encode instead: every expression reaches the wire through postgrest-js
+`.or()`, i.e. `URLSearchParams.append`, which re-encodes the `%` — a
+hand-written `%2C` arrives as the literal text `%2C` and matches nothing. Quoting is only valid INSIDE a logic tree; a top-level filter
 (`?key=ilike.…`) is parsed by `pSingleVal`, which strips nothing.
 
 Apply the same reasoning to any future logic that is (a) pure, (b) part of the
