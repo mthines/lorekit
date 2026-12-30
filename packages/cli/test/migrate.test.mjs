@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { migrate } from '../src/commands/migrate.mjs';
 import { createLocalStore } from '../src/store/local.mjs';
+import { cacheDirFor } from '../src/store/cached.mjs';
 import { setWriters } from '../src/shared/util.mjs';
 
 function tmpDir() {
@@ -55,7 +56,8 @@ function withHome(home, fn) {
 
 test('migrate leaves the hosted cache mirror under the source home behind', async () => {
   const src = await seedSource();
-  await createLocalStore(path.join(src, 'cache', 'abc123', 'store')).write({ scope: 'global', key: 'hosted-copy', value: 'h' });
+  const mirror = path.join(cacheDirFor(src, 'https://ref.supabase.co/functions/v1/mcp', 'lk_rw_test'), 'store');
+  await createLocalStore(mirror).write({ scope: 'global', key: 'hosted-copy', value: 'h' });
   const home = tmpDir();
 
   await withHome(home, () => quiet(() => migrate({ from: src, to: 'home', apply: true, dir: tmpDir() })));
