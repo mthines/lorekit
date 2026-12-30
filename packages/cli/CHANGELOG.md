@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.84.0](https://github.com/mthines/lorekit/compare/cli-v1.83.0...cli-v1.84.0) (2026-12-30)
+
+
+### Features
+
+* **mcp:** filter memory.list by key_prefix ([#800](https://github.com/mthines/lorekit/issues/800)) ([2dcfefa](https://github.com/mthines/lorekit/commit/2dcfefa2c84c5ee344cca8af85e94271a49a296f))
+
 ## [1.83.0](https://github.com/mthines/lorekit/compare/cli-v1.82.1...cli-v1.83.0) (2026-12-22)
 
 
