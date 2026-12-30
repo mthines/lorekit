@@ -50,6 +50,7 @@ import { outcomeFromTags } from '../_shared/ranking/outcome-signal.ts';
 import {
   DEFAULT_PER_GLOB_LIMIT,
   candidateKeyRegex,
+  escapeRegex,
   groupBySignature,
   postgrestMatchFilter,
   rankByPaths,
@@ -480,6 +481,22 @@ function parsePathsParams(params: Params): { paths: string[]; perGlobLimit: numb
 }
 
 /**
+ * `memory.list`'s `key_prefix` as a database filter, or null when there is
+ * nothing to narrow. Same reading as `GET /memories`: case-insensitive, trimmed
+ * (a blank prefix filters nothing) and every character literal. A regex rather
+ * than `ilike` because PostgREST turns `*` in a LIKE pattern into `%`, and keys
+ * legitimately carry `*` (`@packages/billing/**`).
+ */
+function parseKeyPrefix(raw: unknown): string | null {
+  if (raw === undefined) return null;
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 512) {
+    throw new UserInputError('Invalid key_prefix: expected a non-empty string of at most 512 characters');
+  }
+  const prefix = raw.trim();
+  return prefix ? postgrestMatchFilter('key', `^${escapeRegex(prefix)}`, 'imatch') : null;
+}
+
+/**
  * Batch mode behind `memory.read`'s `refs` field (R1, R4, R6, R7).
  *
  * One `.eq('scope', s).in('key', keys)` query per DISTINCT scope (plan D5),
@@ -608,6 +625,7 @@ export async function toolList(
     throw new UserInputError(`Invalid view "${params.view}": expected "full" or "summary"`);
   }
   const summarize = params.view === 'summary';
+  const keyPrefix = parseKeyPrefix(params.key_prefix);
 
   // Validate `order` against the same closed set the catalog `enum` and
   // `MemoryListSchema` accept ('recency' | 'rank'). A present-but-invalid value
@@ -647,6 +665,7 @@ export async function toolList(
       .limit(PATH_CANDIDATE_LIMIT);
     if (scope) groupQuery = groupQuery.eq('scope', scope);
     if (userId) groupQuery = applyTenantScope(groupQuery, userId, orgIds, keyScoping);
+    if (keyPrefix) groupQuery = groupQuery.or(keyPrefix);
     if (tags.length) groupQuery = groupQuery.overlaps('tags', pgArrayLiteral(tags));
     if (kind) groupQuery = groupQuery.eq('kind', kind);
     if (host) groupQuery = groupQuery.eq('host', host);
@@ -680,6 +699,7 @@ export async function toolList(
       .limit(CANDIDATE_LIMIT);
     if (scope) rankQuery = rankQuery.eq('scope', scope);
     if (userId) rankQuery = applyTenantScope(rankQuery, userId, orgIds, keyScoping);
+    if (keyPrefix) rankQuery = rankQuery.or(keyPrefix);
     if (tags.length) rankQuery = rankQuery.overlaps('tags', pgArrayLiteral(tags));
     // Taxonomy filters are applied BEFORE ranking, not after: the candidate
     // window is bounded at CANDIDATE_LIMIT, so filtering afterwards would rank
@@ -764,6 +784,7 @@ export async function toolList(
     .limit(pageLimit + 1);
   if (scope) query = query.eq('scope', scope);
   if (userId) query = applyTenantScope(query, userId, orgIds, keyScoping);
+  if (keyPrefix) query = query.or(keyPrefix);
   if (tags.length) query = query.overlaps('tags', pgArrayLiteral(tags));
   if (kind) query = query.eq('kind', kind);
   if (host) query = query.eq('host', host);

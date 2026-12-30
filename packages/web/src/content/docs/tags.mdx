@@ -75,6 +75,16 @@ memory.list {
 }
 ```
 
+To read a group of related memories by name instead, pass `key_prefix`. It returns every memory whose key starts with that text, including one that is missing the group's tag:
+
+```json
+memory.list {
+  key_prefix: "user::influences::sleep-token/drums"
+}
+```
+
+The match ignores letter case and has no wildcards, and it combines with `scope`, `tags` and the other filters.
+
 </TutorialStep>
 
 <TutorialStep number={4} title="Filter the Explorer by more than tags">

@@ -444,6 +444,7 @@ export const MCP_TOOLS = [
       properties: {
         scope: readScope,
         tags: { type: 'array', items: { type: 'string' }, description: 'Filter to entries carrying ANY of these labels (OR).' },
+        key_prefix: { type: 'string', description: 'Filter to entries whose `key` starts with this prefix, to read a group of related lessons, e.g. `user::influences::sleep-token/drums`. Case-insensitive; every character is literal (no wildcards). 1 to 512 characters. Combines with the other filters.' },
         limit,
         cursor: { type: 'string', description: 'Opaque cursor from a previous response\'s `nextCursor`. Omit to start from the first page. Ignored when `order` is `rank` (ranked mode returns a single bounded page; `hasMore` is always false and `nextCursor` always null).' },
         order: { type: 'string', enum: ['recency', 'rank'], default: 'recency', description: 'recency (default, updated_at desc + cursor pagination) or rank (salience+recency; bounded top-N, no cursor). Note: rank results are MMR-diversified, so they are NOT strictly score-descending — a more diverse lower-scored lesson can precede a higher-scored near-duplicate.' },

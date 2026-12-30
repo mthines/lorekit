@@ -67,7 +67,7 @@ const outboxName = (scope, key) => `${createHash('sha256').update(`${scope}\n${k
 // What a cached answer can honour. A request with any other argument (a key
 // prefix, a cursor, a `kind` filter) is not answered from a cache that would
 // silently ignore it.
-const LIST_ARGS = new Set(['scope', 'tags', 'tags_mode', 'limit']);
+const LIST_ARGS = new Set(['scope', 'tags', 'tags_mode', 'limit', 'key_prefix']);
 const SEARCH_ARGS = new Set(['q', 'scopes', 'tags', 'limit', 'timeoutMs', 'paths', 'perGlobLimit', 'walkLimit']);
 const onlyArgs = (args, allowed) => Object.entries(args).every(([k, v]) => v == null || allowed.has(k));
 

@@ -75,6 +75,9 @@ function validateListArgs(a = {}) {
   if (a.host !== undefined && (typeof a.host !== 'string' || a.host.length === 0 || a.host.length > 64)) {
     throw new Error('Invalid host: expected a non-empty string of at most 64 characters');
   }
+  if (a.key_prefix !== undefined && (typeof a.key_prefix !== 'string' || a.key_prefix.length === 0 || a.key_prefix.length > 512)) {
+    throw new Error('Invalid key_prefix: expected a non-empty string of at most 512 characters');
+  }
 }
 
 /**

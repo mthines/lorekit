@@ -598,6 +598,17 @@ check('list filters by tag (OR), kind and host', async () => {
   eq(byHost.value?.entries?.map((e) => e.key), ['tagged'], 'kind=lesson host=smoke entries');
 });
 
+check('list filters by key_prefix: any letter case, every character literal', async () => {
+  // `*` is the one PostgREST would read as a wildcard in a LIKE pattern.
+  await write(SCOPE, 'grp*_%/one', { tags: ['smoke::grp'] });
+  await write(SCOPE, 'grp*_%/two');
+  await write(SCOPE, 'grpXXX/decoy', { tags: ['smoke::grp'] });
+  const listed = async (args) => (await call('memory.list', { scope: SCOPE, ...args })).value?.entries?.map((e) => e.key).sort();
+  eq(await listed({ key_prefix: 'GRP*_%/' }), ['grp*_%/one', 'grp*_%/two'], 'key_prefix entries');
+  eq(await listed({ key_prefix: 'grp*_%/', tags: ['smoke::grp'] }), ['grp*_%/one'], 'key_prefix with tags');
+  eq(await listed({ key_prefix: 'grp*' }), ['grp*_%/one', 'grp*_%/two'], 'a trailing * is literal');
+});
+
 check('view: summary drops the value and reports its size', async () => {
   const r = await call('memory.list', { scope: SCOPE, view: 'summary', limit: 100 });
   const entry = r.value?.entries?.find((e) => e.key === 'lifecycle');

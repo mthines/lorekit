@@ -95,11 +95,14 @@ class LocalStore {
   // `tags_mode` defaults to `all` here — what this store has always done with
   // `tags`, and what `search()` below relies on. The read commands pass the
   // mode explicitly (`any` unless told otherwise), matching the hosted list.
-  async list({ scope, tags, tags_mode = 'all', limit } = {}) {
+  async list({ scope, tags, tags_mode = 'all', limit, key_prefix } = {}) {
     const now = new Date();
-    let rows = this._readAll(scope)
+    // As `GET /memories?key_prefix=` reads it: trimmed, any letter case, literal.
+    const prefix = key_prefix?.trim().toLowerCase();
+    // No scope lists every scope, as the hosted `memory.list` does.
+    let rows = (scope ? this._readAll(scope) : this._walkEntries())
       .map((r) => r.entry)
-      .filter((e) => isLive(e, now));
+      .filter((e) => (scope || e.scope) && isLive(e, now) && (!prefix || String(e.key).toLowerCase().startsWith(prefix)));
     if (Array.isArray(tags) && tags.length) {
       rows = rows.filter((e) => matchesTags(e.tags, tags, tags_mode));
     }
@@ -675,10 +678,11 @@ class TwoTierStore {
   // tier first would let a home copy through whenever the project copy that
   // shadows it fails the filter — listing a stale lesson the unfiltered view
   // hides. `tags_mode` defaults to `all`, LocalStore.list's own default.
-  async list({ scope, tags, tags_mode = 'all', limit } = {}) {
-    const homeRes = await this.home.list({ scope });
-    const projRes = this.projectActive() ? await this.project.list({ scope }) : { entries: [] };
-    let merged = mergeByKey(projRes.entries, homeRes.entries, (e) => e.key);
+  async list({ scope, tags, tags_mode = 'all', limit, key_prefix } = {}) {
+    const homeRes = await this.home.list({ scope, key_prefix });
+    const projRes = this.projectActive() ? await this.project.list({ scope, key_prefix }) : { entries: [] };
+    // Project shadows home within one scope, never across scopes.
+    let merged = mergeByKey(projRes.entries, homeRes.entries, (e) => JSON.stringify([e.scope, e.key]));
     if (Array.isArray(tags) && tags.length) {
       merged = merged.filter((e) => matchesTags(e.tags, tags, tags_mode));
     }

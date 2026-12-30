@@ -389,6 +389,7 @@ a list returns every match rather than one winner.
 |----------|---------|-------------|
 | `scope` | all visible scopes | Scope to list. Omit to list across every scope you can see |
 | `tags` | `[]` | Filter — only return lessons with at least one of these tags |
+| `key_prefix` | | Filter — only return lessons whose `key` starts with this prefix, e.g. `user::influences::sleep-token/drums`, to read a group of related lessons even when one is missing a shared tag. Same matching as `GET /memories`: case-insensitive, surrounding spaces trimmed (a blank prefix filters nothing), every character literal. 1–512 characters |
 | `limit` | `50` | Max results (cap: 100) |
 | `cursor` | | Opaque cursor from a previous response's `nextCursor`. Omit to start from the first page. Ignored when `order` is `rank` |
 | `order` | `recency` | `recency` — `updated_at` desc with cursor pagination. `rank` — scores recency, salience, and outcome over a bounded candidate window, returned as a single top-N page. (The scorer's fourth factor, relevance, needs a query string; `memory.list` supplies none, so relevance is a constant 0 here and only contributes on the search/`q` path.) |
