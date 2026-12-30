@@ -67,6 +67,7 @@ test('unscoped local list: cut at the default page of 50, saying there is more',
   const page = await listWithFilters(store, {});
   assert.deepEqual([page.entries.length, page.hasMore, page.nextCursor], [50, true, null]);
   assert.equal((await listWithFilters(store, { limit: 51 })).entries.length, 51);
+  assert.equal((await listWithFilters(store, { scope: SCOPE })).entries.length, 51);
 });
 
 test('key_prefix local: narrows before limit and combines with tags, kind/host, summary and group_by', async () => {
