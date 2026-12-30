@@ -41,12 +41,17 @@ test('key_prefix local: the whole group across both tiers, any letter case, lite
   assert.deepEqual(keys(await listWithFilters(store, { key_prefix: 'a_' })), ['a_b']);
   assert.equal((await listWithFilters(store, { key_prefix: '  ' })).entries.length, 6);
 
-  // The same key in another scope is another record, not a shadowed one.
+});
+
+test('unscoped local list: every scope, the project tier shadowing home only within one scope', async () => {
+  const store = await localStore();
+  assert.equal((await listWithFilters(store, {})).entries.length, 6);
   await store.project.write({ scope: 'global', key: `${GROUP}/ghost-notes`, value: 'g' });
-  assert.deepEqual(
-    (await listWithFilters(store, { key_prefix: `${GROUP}/ghost` })).entries.map((e) => e.scope).sort(),
-    ['global', SCOPE],
-  );
+  await store.project.write({ scope: SCOPE, key: 'a_b', value: 'shadow' });
+  const all = (await listWithFilters(store, {})).entries;
+  assert.equal(all.length, 7);
+  assert.deepEqual(all.filter((e) => e.key === `${GROUP}/ghost-notes`).map((e) => e.scope).sort(), ['global', SCOPE]);
+  assert.deepEqual(all.filter((e) => e.key === 'a_b').map((e) => e.value), ['shadow']);
 });
 
 test('key_prefix local: narrows before limit and combines with tags, kind/host, summary and group_by', async () => {
