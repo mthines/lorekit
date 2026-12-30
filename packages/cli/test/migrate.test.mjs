@@ -53,6 +53,18 @@ function withHome(home, fn) {
     });
 }
 
+test('migrate leaves the hosted cache mirror under the source home behind', async () => {
+  const src = await seedSource();
+  await createLocalStore(path.join(src, 'cache', 'abc123', 'store')).write({ scope: 'global', key: 'hosted-copy', value: 'h' });
+  const home = tmpDir();
+
+  await withHome(home, () => quiet(() => migrate({ from: src, to: 'home', apply: true, dir: tmpDir() })));
+
+  const dest = createLocalStore(home);
+  assert.equal(dest.getEntry({ scope: 'global', key: 'g1' }).value, 'gv');
+  assert.equal(dest.getEntry({ scope: 'global', key: 'hosted-copy' }), null);
+});
+
 test('migrate --to home: dry-run writes nothing, --yes applies, re-run is idempotent', async () => {
   const src = await seedSource();
   const home = tmpDir();
