@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.84.1](https://github.com/mthines/lorekit/compare/cli-v1.84.0...cli-v1.84.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* treat * as text in search filters and skip the cache in migrate ([#802](https://github.com/mthines/lorekit/issues/802)) ([8cdd9f5](https://github.com/mthines/lorekit/commit/8cdd9f526cef0513f1996f9c6ea8f70c967c0ce1))
+
 ## [1.84.0](https://github.com/mthines/lorekit/compare/cli-v1.83.0...cli-v1.84.0) (2026-12-30)
 
 
