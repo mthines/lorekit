@@ -239,6 +239,10 @@ export const MCP_TOOL_DEFS = [
           },
           "description": "Filter to entries carrying ANY of these labels (OR)."
         },
+        "key_prefix": {
+          "type": "string",
+          "description": "Filter to entries whose `key` starts with this prefix, to read a group of related lessons, e.g. `user::influences::sleep-token/drums`. Case-insensitive; every character is literal (no wildcards). 1 to 512 characters. Combines with the other filters."
+        },
         "limit": {
           "type": "integer",
           "minimum": 1,

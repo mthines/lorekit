@@ -148,7 +148,7 @@ export function rankByPaths<T extends PathRankable>(
 /** The most characters a key pattern may have: it rides in a URL, so it is bounded. */
 export const MAX_PATTERN_LENGTH = 2000;
 
-function escapeRegex(text: string): string {
+export function escapeRegex(text: string): string {
   return text.replace(/[.^$*+?()[\]{}|\\]/g, '\\$&');
 }
 
@@ -201,9 +201,9 @@ export function candidateKeyRegex(paths: readonly string[], maxLength: number = 
   return '@[^@]+$';
 }
 
-/** A PostgREST `or` filter string matching `column` against `regex`, quoted so no value can add a predicate. */
-export function postgrestMatchFilter(column: string, regex: string): string {
-  return `${column}.match."${regex.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+/** A PostgREST `or` filter string matching `column` against `regex`, quoted so no value can add a predicate. `imatch` ignores case. */
+export function postgrestMatchFilter(column: string, regex: string, operator: 'match' | 'imatch' = 'match'): string {
+  return `${column}.${operator}."${regex.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
 /**

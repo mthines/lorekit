@@ -75,6 +75,9 @@ function validateListArgs(a = {}) {
   if (a.host !== undefined && (typeof a.host !== 'string' || a.host.length === 0 || a.host.length > 64)) {
     throw new Error('Invalid host: expected a non-empty string of at most 64 characters');
   }
+  if (a.key_prefix !== undefined && (typeof a.key_prefix !== 'string' || a.key_prefix.length === 0 || a.key_prefix.length > 512)) {
+    throw new Error('Invalid key_prefix: expected a non-empty string of at most 512 characters');
+  }
 }
 
 /**
@@ -165,9 +168,16 @@ export async function listWithFilters(store, a = {}) {
   validateListArgs(a);
   if (a.group_by) return listSignatureGroups(store, a);
   const filtering = Boolean(a.kind || a.host);
-  if (!filtering) return projectListView(await store.list(a), a.view);
-
   const requested = a.limit ?? 50;
+  if (!filtering) {
+    const result = await store.list(a);
+    // The local store has no page size of its own, so an unscoped listing would
+    // return the whole store: cut it at the tool's default, as the server does.
+    const uncut = a.scope || a.limit != null || store.mode !== 'local' || !(result.entries?.length > requested);
+    if (uncut) return projectListView(result, a.view);
+    return projectListView({ ...result, entries: result.entries.slice(0, requested), hasMore: true, nextCursor: null }, a.view);
+  }
+
   const widened = TAXONOMY_FETCH_LIMIT;
   // Drop `cursor` as well as widening `limit`. A cursor is a keyset position in
   // the UNFILTERED row order; resuming a client-side-filtered read from one
