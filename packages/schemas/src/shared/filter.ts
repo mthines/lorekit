@@ -114,9 +114,11 @@ export function quoteFilterValue(value: string): string {
  * One `ilike` clause for a logic tree: `<field>.ilike."<pattern>"`.
  *
  * `needle` must already be LIKE-escaped ({@link likeNeedle}); the `%` wildcards
- * this adds are the only ones that stay active. Exported so the `q` filter and
- * the `contains` operator of a `FilterGroup` compose the clause the same way —
- * that they did not is what let the two encodings drift apart.
+ * this adds are then the only active ones, except that PostgREST still rewrites
+ * any `*` in `needle` to `%`. Build a clause from user input that may carry `*`
+ * with {@link serializeFilterGroup}, which keeps it literal. Exported so the
+ * `q` filter and the `contains` operator of a `FilterGroup` compose the clause
+ * the same way — that they did not is what let the two encodings drift apart.
  */
 export function ilikeClause(
   field: string,
