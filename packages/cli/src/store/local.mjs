@@ -511,6 +511,8 @@ class LocalStore {
       for (const d of dirents) {
         const full = path.join(dir, d.name);
         if (d.isDirectory()) {
+          // `<home>/cache/` mirrors hosted records (cached.mjs), not local lore.
+          if (dir === this.baseDir && d.name === 'cache') continue;
           walk(full);
         } else if (d.isFile() && d.name.endsWith('.md')) {
           try {

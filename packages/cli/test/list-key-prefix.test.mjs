@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { createHandler, listWithFilters } from '../src/commands/mcp-server.mjs';
 import { createCachedStore } from '../src/store/cached.mjs';
-import { createTwoTierStore } from '../src/store/local.mjs';
+import { createLocalStore, createTwoTierStore } from '../src/store/local.mjs';
 import { createRemoteStore } from '../src/store/remote.mjs';
 import { withRemote } from './helpers.mjs';
 
@@ -52,6 +52,13 @@ test('unscoped local list: every scope, the project tier shadowing home only wit
   assert.equal(all.length, 7);
   assert.deepEqual(all.filter((e) => e.key === `${GROUP}/ghost-notes`).map((e) => e.scope).sort(), ['global', SCOPE]);
   assert.deepEqual(all.filter((e) => e.key === 'a_b').map((e) => e.value), ['shadow']);
+});
+
+test('unscoped local list: the hosted cache mirror under the home directory is not listed', async () => {
+  const store = await localStore();
+  const mirror = createLocalStore(path.join(store.homeDir, 'cache', 'abc', 'store'));
+  await mirror.write({ scope: SCOPE, key: 'hosted-copy', value: 'h' });
+  assert.equal((await listWithFilters(store, {})).entries.length, 6);
 });
 
 test('key_prefix local: narrows before limit and combines with tags, kind/host, summary and group_by', async () => {
