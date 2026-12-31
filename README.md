@@ -107,7 +107,7 @@ It then asks for a token — and that's where you pick a path:
    **Generate new token** (shown once).
 2. Paste it when the installer asks.
 
-Free plan: 5,000 active memories, 120 requests a minute.
+Free plan: 5,000 active memories, 600 requests a minute.
 
 </td>
 <td>
@@ -257,7 +257,7 @@ archives what has stopped earning its place.
 <summary><b>What does it cost?</b></summary>
 
 Nothing. There is no paid tier yet. The hosted free plan holds 5,000 active
-memories at 120 requests a minute. Local mode needs no account, and a
+memories at 600 requests a minute. Local mode needs no account, and a
 self-hosted instance sets its own limits.
 
 </details>

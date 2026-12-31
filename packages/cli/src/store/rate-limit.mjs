@@ -1,7 +1,7 @@
 // Client-side rate-limit handling for a bulk REST push (`migrate --to remote`).
 //
-// The hosted API allows 120 requests/min/user (docs/limits.md), enforced by a
-// Postgres fixed-window counter. A migration is the one CLI flow that can
+// The hosted API limits requests per user and per token (docs/limits.md), with
+// Postgres fixed-window counters. A migration is the one CLI flow that can
 // exceed that on its own: it issues up to two requests per entry (a read to
 // classify, a write to apply), so a few hundred lessons blow the window in
 // seconds. Two independent guards, because either alone is wrong:
@@ -19,7 +19,7 @@
 //
 // Zero-dependency.
 
-export const DEFAULT_MAX_PER_WINDOW = 100; // under the 120/min server limit
+export const DEFAULT_MAX_PER_WINDOW = 100; // under the hosted 300/min per-token limit
 export const WINDOW_MS = 60_000;
 export const DEFAULT_MAX_ATTEMPTS = 5;
 // After this many entries fail in a row, stop retrying and let the caller

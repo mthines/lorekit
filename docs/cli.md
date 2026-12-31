@@ -410,7 +410,7 @@ does differently. Archived and expired entries are SKIPPED and counted, never pu
 hosted write inserts a SECOND live row beside an archived one rather than reviving it [every
 conflict predicate is partial on `archived_at is null`] and any TTL re-dates an expired row into the
 future. Both rate-limit guards are client-side [`src/store/rate-limit.mjs`]: a sliding-window pacer
-holds the run under a self-imposed 100/min below the server's 120/min — announcing itself the first
+holds the run under a self-imposed 100/min below the server's per-token 300/min — announcing itself the first
 time it waits, and re-paced on every retry attempt so the ceiling holds during the 429 episode it
 exists to prevent — and a 429 is still retried on the server's own `Retry-After` because the limit
 is per USER and a concurrent agent shares it. `isRetryable` also covers a 5xx and a transport error,

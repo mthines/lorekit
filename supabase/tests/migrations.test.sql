@@ -13505,6 +13505,28 @@ begin
 end;
 $$;
 
+-- ── 137. the free plan's request limits (00137) ──
+-- A user with no override must be held to the raised numbers by both checks:
+-- the per-user one (600/min) and the per-token one (300/min, 10,000/day).
+do $$
+declare
+  v_user  uuid := '00000000-0000-0000-0000-0000000137a1';
+  v_token uuid := '00000000-0000-0000-0000-0000000137b1';
+  r       record;
+begin
+  select * into r from lorekit_check_rate_limit(v_user, 60);
+  assert r.allowed and r.limit_value = 600,
+    format('137: the per-user minute limit must be 600, got %s', r.limit_value);
+  select * into r from lorekit_check_token_rate_limit(v_token, v_user);
+  assert r.allowed and r.breached_window = 'day' and r.limit_value = 10000,
+    format('137: the per-token day limit must be 10000, got %s', r.limit_value);
+  assert lorekit_get_limit(v_user, 'token_requests_per_minute') = 300,
+    '137: the per-token minute limit must be 300';
+  assert lorekit_get_limit(v_user, 'max_memories') = 5000,
+    '137: the memory cap must not change';
+end;
+$$;
+
 rollback;
 
 \echo 'migrations.test.sql: all assertions passed'

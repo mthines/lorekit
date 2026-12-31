@@ -291,7 +291,7 @@ overridable (no billing built yet — see [docs/limits.md](./docs/limits.md)):
   by a `BEFORE INSERT` trigger on `memories` (`enforce_memory_cap()`,
   `supabase/migrations/00004_limits.sql`). Rejections are translated into an
   actionable `LimitError` (code `memory_cap`) by the app layer.
-- **Rate limit** (default 120 req/min/user, all MCP methods) — a Postgres-backed
+- **Rate limit** (default 600 req/min/user, all MCP methods) — a Postgres-backed
   fixed-window RPC (`lorekit_check_rate_limit()`), called by the transport layer
   right after auth resolves. Blocked requests get HTTP `429` + `Retry-After`.
 - Both read their limits through `lorekit_get_limit(user_id, key)` =

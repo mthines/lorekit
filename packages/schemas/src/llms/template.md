@@ -422,9 +422,9 @@ Postgres — never a semantic or vector similarity, and nothing on this path cal
 | Limit | Default |
 |-------|---------|
 | Active memories per user | 5,000 |
-| Requests per minute per user | 120 |
-| Requests per minute per API token | 240 |
-| Requests per day per API token | 5,000 |
+| Requests per minute per user | 600 |
+| Requests per minute per API token | 300 |
+| Requests per day per API token | 10,000 |
 
 Archiving a lesson frees cap headroom immediately. Service-role / CI tokens are exempt.
 

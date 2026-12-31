@@ -965,7 +965,7 @@ run. A remote `unchanged` therefore means "the hosted lesson already says
 this", not "byte-identical row".
 
 Rate limits and transient failures are handled rather than surfaced as
-failures. The run paces itself under the hosted 120 req/min limit (and says so
+failures. The run paces itself under the hosted per-minute limit (and says so
 the first time it has to wait), and retries a `429` on the server's own
 `Retry-After` — plus a 5xx or a dropped connection, which on a push of
 thousands of requests is the likeliest failure and the least worth losing an
