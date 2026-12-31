@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.85.0](https://github.com/mthines/lorekit/compare/cli-v1.84.1...cli-v1.85.0) (2026-12-31)
+
+
+### Features
+
+* **limits:** raise the free plan's rate limits so fair use is not refused ([#804](https://github.com/mthines/lorekit/issues/804)) ([5f1b47b](https://github.com/mthines/lorekit/commit/5f1b47b47a4f8e03f9330f5018a414264ec6cdff))
+
 ## [1.84.1](https://github.com/mthines/lorekit/compare/cli-v1.84.0...cli-v1.84.1) (2026-12-30)
 
 
