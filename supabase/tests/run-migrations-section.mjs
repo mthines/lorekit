@@ -11,7 +11,7 @@
 // `rollback` instead of a number is atelier's rollback witness for 00137: it
 // applies $ROLLBACK_PLAN over the migration and expects the old `plans` rows.
 // With DATABASE_URL set it skips the boot and runs the section against that
-// already-migrated database instead.
+// already-migrated database instead. `rollback` commits SQL, so it refuses that.
 //
 // A stand-in, not Supabase (see bare-postgres-bootstrap.sql): CI's Integration
 // smoke runs the whole file and stays authoritative.
@@ -27,6 +27,10 @@ const section = rollback ? '137' : process.argv[2];
 const witnessed = 'supabase/migrations/00137_raise_rate_limits.sql';
 if (!/^\d+$/.test(section ?? '')) {
   console.error('usage: node supabase/tests/run-migrations-section.mjs <section number>');
+  process.exit(2);
+}
+if (rollback && process.env.DATABASE_URL) {
+  console.error('rollback mode commits SQL and only runs on the throwaway cluster; unset DATABASE_URL');
   process.exit(2);
 }
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
