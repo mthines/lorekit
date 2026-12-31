@@ -1,5 +1,7 @@
 import type { AuthContext } from '../../_shared/api/auth.ts';
 import { auditUserId } from '../../_shared/api/auth.ts';
+import { firstDeniedScope } from '../../_shared/api/tenant.ts';
+import { keyScopeDeniedMessage } from '../../_shared/schemas/api-key.ts';
 import { recordAudit } from '../../_shared/audit/audit.ts';
 import { forbidden, ok, dryRun } from '../../_shared/api/respond.ts';
 import { DRY_RUN_HEADER, isDryRunHeader } from '../../_shared/limits/dry-run.ts';
@@ -29,6 +31,12 @@ export async function handleProtect(
   const { scope, key, protected: isProtected } = v.data;
 
   span.setAttributes({ 'lorekit.scope': scope, 'lorekit.key': key, 'lorekit.protect.value': isProtected });
+
+  const denied = firstDeniedScope(auth, [scope]);
+  if (denied !== null) {
+    span.setAttributes({ 'authz.result': 'denied', 'authz.reason': 'key_scope_denied' });
+    return forbidden(keyScopeDeniedMessage(denied), cors);
+  }
 
   if (isDryRunHeader(req.headers.get(DRY_RUN_HEADER))) return dryRun(cors);
 

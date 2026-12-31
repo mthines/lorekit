@@ -162,7 +162,7 @@ token that has an allowlist. `memory.quota` is answered for every token: it
 returns counts only, `org_count` and `total` cover just the orgs the tenancy
 reaches (`0` under `personal`), and `personal` stays account-wide because the cap is.
 
-For a scope INSIDE the allowlist, a scoped token can archive, delete, or restore any writer's row for that scope+key — the management authority the owner granted by scoping the key — reporting `404` (nothing there) vs `403` (present, but not this token's to touch); an unscoped token stays own-rows-only.
+Archive, delete and restore by scope+key reach your own records and the records of orgs your role allows (hard delete needs admin or owner); a token's scope allowlist only narrows that, and a record you cannot see is reported `404`.
 
 A revoked token is rejected with HTTP 401 (`{"error":"Authentication required","code":"unauthorized"}`)
 on REST and `-32001` on MCP. `npx @lorekit/cli doctor` verifies this directly: its

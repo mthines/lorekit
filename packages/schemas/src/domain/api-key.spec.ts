@@ -11,7 +11,20 @@ import {
   narrowByKeyScope,
   orgAllowedByKey,
   scopeAllowedByKey,
+  groomScopeAllowedByKey,
 } from './api-key.ts';
+
+describe('groomScopeAllowedByKey', () => {
+  it('refuses a scope-limited key a `global` run, which reaches every scope', () => {
+    expect(groomScopeAllowedByKey(['global'], 'global')).toBe(false);
+    expect(groomScopeAllowedByKey([], 'global')).toBe(true);
+  });
+
+  it('otherwise follows the allowlist', () => {
+    expect(groomScopeAllowedByKey(['project::x'], 'project::x')).toBe(true);
+    expect(groomScopeAllowedByKey(['project::x'], 'project::y')).toBe(false);
+  });
+});
 
 describe('scopeAllowedByKey', () => {
   it('does not honour a MID-TOKEN wildcard as a prefix', () => {

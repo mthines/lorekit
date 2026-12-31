@@ -164,6 +164,17 @@ export function scopeAllowedByKey(patterns: readonly string[], scope: string | n
 }
 
 /**
+ * May a key with this allowlist groom `scope`, or save a policy on it?
+ *
+ * As `scopeAllowedByKey`, except `global`: a `global` grooming run reaches
+ * every scope, so a scope-limited key may not start one even when its list
+ * names `global`.
+ */
+export function groomScopeAllowedByKey(patterns: readonly string[], scope: string): boolean {
+  return patterns.length === 0 || (scope !== 'global' && scopeAllowedByKey(patterns, scope));
+}
+
+/**
  * Does a key with this tenancy reach a row owned by `orgId` (`null` = personal)?
  *
  * The TypeScript twin of `lorekit_api_token_org_allowed` (00068, 00116). A

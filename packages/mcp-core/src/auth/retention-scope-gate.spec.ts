@@ -80,13 +80,13 @@ function extractFunctionBody(src: string, fnName: string): string {
 describe('retention scope-gate guard (MCP tools.ts)', () => {
   it('imports the shared gate from the mirrored api-key module', () => {
     expect(toolsSource).toMatch(
-      /import\s*\{[^}]*\bscopeAllowedByKey\b[^}]*\bnarrowByKeyScope\b[^}]*\bKeyScopeDeniedError\b[^}]*\}\s*from\s*['"]\.\.\/_shared\/schemas\/api-key\.(ts|js)['"]/,
+      /import\s*\{[^}]*\bgroomScopeAllowedByKey\b[^}]*\bnarrowByKeyScope\b[^}]*\bKeyScopeDeniedError\b[^}]*\}\s*from\s*['"]\.\.\/_shared\/schemas\/api-key\.(ts|js)['"]/,
     );
   });
 
   it('assertScopeAllowed throws KeyScopeDeniedError via the shared predicate', () => {
     const body = extractFunctionBody(toolsSource, 'assertScopeAllowed');
-    expect(body).toContain('scopeAllowedByKey(');
+    expect(body).toContain('groomScopeAllowedByKey(');
     expect(body).toContain('new KeyScopeDeniedError(');
   });
 
@@ -174,13 +174,13 @@ describe('retention scope-gate guard (MCP dispatch — mcp-handler.ts)', () => {
 describe('retention scope-gate guard (REST /policies + /groom)', () => {
   it('policies.ts imports the shared gate', () => {
     expect(policiesSource).toMatch(
-      /import\s*\{[^}]*\bscopeAllowedByKey\b[^}]*\bnarrowByKeyScope\b[^}]*\bkeyScopeDeniedMessage\b[^}]*\}\s*from\s*['"]\.\.\/\.\.\/_shared\/schemas\/api-key\.(ts|js)['"]/,
+      /import\s*\{[^}]*\bgroomScopeAllowedByKey\b[^}]*\bnarrowByKeyScope\b[^}]*\bkeyScopeDeniedMessage\b[^}]*\}\s*from\s*['"]\.\.\/\.\.\/_shared\/schemas\/api-key\.(ts|js)['"]/,
     );
   });
 
   it('handlePolicyCreate gates its target scope and returns forbidden', () => {
     const body = extractFunctionBody(policiesSource, 'handlePolicyCreate');
-    expect(body).toMatch(/scopeAllowedByKey\(\s*restriction\.scopes\s*,\s*body\.scope\s*\)/);
+    expect(body).toMatch(/groomScopeAllowedByKey\(\s*restriction\.scopes\s*,\s*body\.scope\s*\)/);
     expect(body).toContain('return forbidden(keyScopeDeniedMessage(body.scope), cors)');
   });
 
@@ -194,7 +194,7 @@ describe('retention scope-gate guard (REST /policies + /groom)', () => {
     (fnName) => {
       const body = extractFunctionBody(policiesSource, fnName);
       const fetchAt = body.indexOf('findPolicyRow(');
-      const gateAt = body.search(/scopeAllowedByKey\(\s*restriction\.scopes\s*,\s*existing\.scope\s*\)/);
+      const gateAt = body.search(/groomScopeAllowedByKey\(\s*restriction\.scopes\s*,\s*existing\.scope\s*\)/);
       const forbiddenAt = body.indexOf('return forbidden(keyScopeDeniedMessage(existing.scope), cors)');
       const rpcAt = body.search(/\.rpc\(\s*['"]lorekit_policy_(update|delete)['"]/);
       expect(fetchAt).toBeGreaterThan(-1);
@@ -208,16 +208,16 @@ describe('retention scope-gate guard (REST /policies + /groom)', () => {
 
   it('groom.ts imports the shared gate', () => {
     expect(groomSource).toMatch(
-      /import\s*\{[^}]*\bscopeAllowedByKey\b[^}]*\bkeyScopeDeniedMessage\b[^}]*\}\s*from\s*['"]\.\.\/\.\.\/_shared\/schemas\/api-key\.(ts|js)['"]/,
+      /import\s*\{[^}]*\bgroomScopeAllowedByKey\b[^}]*\bkeyScopeDeniedMessage\b[^}]*\}\s*from\s*['"]\.\.\/\.\.\/_shared\/schemas\/api-key\.(ts|js)['"]/,
     );
   });
 
   it('resolveConditions gates the RESOLVED conditions.scope and returns forbidden', () => {
     const body = extractFunctionBody(groomSource, 'resolveConditions');
-    expect(body).toMatch(/scopeAllowedByKey\(\s*restriction\.scopes\s*,\s*conditions\.scope\s*\)/);
+    expect(body).toMatch(/groomScopeAllowedByKey\(\s*restriction\.scopes\s*,\s*conditions\.scope\s*\)/);
     expect(body).toContain('return { error: forbidden(keyScopeDeniedMessage(conditions.scope), cors) }');
     const resolveAt = body.indexOf('resolveGroomConditions(');
-    const gateAt = body.search(/scopeAllowedByKey\(\s*restriction\.scopes\s*,\s*conditions\.scope\s*\)/);
+    const gateAt = body.search(/groomScopeAllowedByKey\(\s*restriction\.scopes\s*,\s*conditions\.scope\s*\)/);
     expect(resolveAt).toBeGreaterThan(-1);
     expect(resolveAt).toBeLessThan(gateAt);
   });

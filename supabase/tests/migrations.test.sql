@@ -100,6 +100,9 @@ begin
 end;
 $$;
 
+-- The claims above are transaction-local and would outlive the role switch.
+select set_config('request.jwt.claims', '', true);
+
 -- ── 2. Memory-cap trigger rejects the over-limit insert (00004) ─────────────
 -- The authoritative guardrail. Give user C a tiny override so we assert the
 -- boundary without inserting 1000 rows, then confirm the trigger raises the
@@ -6960,186 +6963,120 @@ begin
 end;
 $$;
 
--- ── 84. API token scope-authorized removal + not-found/forbidden signal (00071) ─
--- 00071 lets a key with a NON-EMPTY scope allowlist, reaching memory_delete on
--- the service-role connection, manage any writer's row WITHIN its allowlist —
--- while an UNSCOPED key and any non-service-role caller stay pinned to their own
--- rows (the 00046 actor guard is untouched). It also returns `existed`, so a
--- 0-row removal is reported as not_found vs forbidden instead of a silent false.
+-- ── 84. A key's scope list narrows removal and never widens it (00138) ──────
+-- memory_delete without `org` reaches the caller's own personal rows and the
+-- records of orgs the caller's role allows. A scope list on the key only
+-- narrows that; another user's row is neither touched nor reported.
 --
--- Owner under test = user A (…a1). Every row here is written by user B (…b2), a
--- DIFFERENT principal, so ownership can never be what authorises the removal —
--- only the key's scoping can.
+-- Caller under test = user A (…a1); user B (…b2) is unrelated.
 insert into memories (user_id, scope, key, value) values
+  ('00000000-0000-0000-0000-0000000000a1', 'project::managed', 'sar-arch', 'written by A'),
+  ('00000000-0000-0000-0000-0000000000a1', 'project::managed', 'sar-hard', 'written by A'),
+  ('00000000-0000-0000-0000-0000000000a1', 'project::other',   'sar-out',  'written by A'),
   ('00000000-0000-0000-0000-0000000000b2', 'project::managed', 'sar-arch', 'written by B'),
-  ('00000000-0000-0000-0000-0000000000b2', 'project::managed', 'sar-keep', 'written by B'),
   ('00000000-0000-0000-0000-0000000000b2', 'project::managed', 'sar-hard', 'written by B'),
-  ('00000000-0000-0000-0000-0000000000b2', 'project::other',   'sar-out',  'written by B');
+  ('00000000-0000-0000-0000-0000000000b2', 'project::managed', 'sar-keep', 'written by B');
 
--- An org-owned row under phase2-org (f2, seeded in §11 with A as owner) exercises
--- the org branch's new `existed` column in case (6).
-insert into memories (user_id, org_id, scope, key, value) values
-  ('00000000-0000-0000-0000-0000000000b2', '00000000-0000-0000-0000-0000000000f2',
-   'project::managed', 'sar-org-row', 'org-owned by phase2-org');
+insert into memories (org_id, scope, key, value) values
+  ('00000000-0000-0000-0000-0000000000f2', 'project::managed', 'sar-org-row', 'org-owned by phase2-org');
 
 do $$
 declare
   r       record;
   v_count int;
 begin
-  -- (1) service-role + SCOPED key archives another writer's in-allowlist row.
   set local role service_role;
   perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
+  -- (1) a scoped key archives and hard-deletes its owner's rows only, also when
+  --     another user holds the same scope and key.
   select * into r from memory_delete(
-    p_user_id    => '00000000-0000-0000-0000-0000000000a1',
-    p_org_slug   => null,
-    p_scope      => 'project::managed',
-    p_key        => 'sar-arch',
-    p_force      => false,
+    p_user_id => '00000000-0000-0000-0000-0000000000a1', p_org_slug => null,
+    p_scope => 'project::managed', p_key => 'sar-arch', p_force => false,
     p_key_scopes => array['project::managed']);
-  assert r.archived and r.existed and not r.deleted,
-    format('SAR-1: a scoped key must archive an in-allowlist row it does not own (archived=%s existed=%s deleted=%s)',
-           r.archived, r.existed, r.deleted);
+  assert r.archived and r.existed, 'SAR-1: a scoped key must archive its own in-allowlist row';
+  select * into r from memory_delete(
+    p_user_id => '00000000-0000-0000-0000-0000000000a1', p_org_slug => null,
+    p_scope => 'project::managed', p_key => 'sar-hard', p_force => true,
+    p_key_scopes => array['project::managed']);
+  assert r.deleted, 'SAR-1b: a scoped key must hard-delete its own in-allowlist row';
   select count(*) into v_count from memories
-    where scope = 'project::managed' and key = 'sar-arch' and archived_at is not null;
-  assert v_count = 1, 'SAR-1: the row must actually be archived';
+    where user_id = '00000000-0000-0000-0000-0000000000b2' and scope = 'project::managed'
+      and key in ('sar-arch','sar-hard') and archived_at is null;
+  assert v_count = 2, format('SAR-1c: the other user''s rows must be untouched, %s left', v_count);
 
-  -- (1b) and hard-delete it, too.
+  -- (7) re-archiving an already-archived own row is present, not not_found.
   select * into r from memory_delete(
-    p_user_id    => '00000000-0000-0000-0000-0000000000a1',
-    p_org_slug   => null,
-    p_scope      => 'project::managed',
-    p_key        => 'sar-hard',
-    p_force      => true,
+    p_user_id => '00000000-0000-0000-0000-0000000000a1', p_org_slug => null,
+    p_scope => 'project::managed', p_key => 'sar-arch', p_force => false,
     p_key_scopes => array['project::managed']);
-  assert r.deleted and r.existed and not r.archived,
-    format('SAR-1b: a scoped key must hard-delete an in-allowlist row it does not own (deleted=%s)', r.deleted);
-  select count(*) into v_count from memories
-    where scope = 'project::managed' and key = 'sar-hard';
-  assert v_count = 0, 'SAR-1b: the row must actually be gone';
+  assert (not r.archived) and r.existed, 'SAR-7: re-archiving an archived own row must report existed=true';
 
-  -- (7) re-archiving the now ALREADY-archived sar-arch reports existed=true
-  --     (present), never not_found — the row is there, just nothing active to
-  --     archive. This is the case that would otherwise masquerade as not_found.
+  -- (2) another user's row only: nothing happens and it is reported as absent,
+  --     with or without a scope list, archive or hard delete.
   select * into r from memory_delete(
-    p_user_id    => '00000000-0000-0000-0000-0000000000a1',
-    p_org_slug   => null,
-    p_scope      => 'project::managed',
-    p_key        => 'sar-arch',
-    p_force      => false,
+    p_user_id => '00000000-0000-0000-0000-0000000000a1', p_org_slug => null,
+    p_scope => 'project::managed', p_key => 'sar-keep', p_force => true,
     p_key_scopes => array['project::managed']);
-  assert (not r.archived) and r.existed,
-    format('SAR-7: re-archiving an already-archived row must report existed=true, not not_found (archived=%s existed=%s)',
-           r.archived, r.existed);
-
-  -- (2) service-role + UNSCOPED key must NOT touch another writer's row; and
-  --     `existed` must report it present, i.e. forbidden — not not-found.
+  assert (not r.deleted) and (not r.existed), 'SAR-2: a scoped key must not delete or see another user''s row';
   select * into r from memory_delete(
-    p_user_id    => '00000000-0000-0000-0000-0000000000a1',
-    p_org_slug   => null,
-    p_scope      => 'project::managed',
-    p_key        => 'sar-keep',
-    p_force      => false,
+    p_user_id => '00000000-0000-0000-0000-0000000000a1', p_org_slug => null,
+    p_scope => 'project::managed', p_key => 'sar-keep', p_force => false,
     p_key_scopes => array[]::text[]);
-  assert (not r.archived) and (not r.deleted) and r.existed,
-    format('SAR-2: an UNSCOPED key must not archive another user''s row, and existed must be true (archived=%s existed=%s)',
-           r.archived, r.existed);
-  select count(*) into v_count from memories
-    where scope = 'project::managed' and key = 'sar-keep' and archived_at is null;
-  assert v_count = 1, 'SAR-2: the unscoped key must have left the row active';
+  assert (not r.archived) and (not r.existed), 'SAR-2b: an unscoped key must not archive or see another user''s row';
+  select count(*) into v_count from memories where key = 'sar-keep' and archived_at is null;
+  assert v_count = 1, 'SAR-2: B''s row must stay active';
 
-  -- (3) not_found: a scoped key on a missing key removes nothing, existed=false.
+  -- (3) not_found.
   select * into r from memory_delete(
-    p_user_id    => '00000000-0000-0000-0000-0000000000a1',
-    p_org_slug   => null,
-    p_scope      => 'project::managed',
-    p_key        => 'sar-missing',
-    p_force      => false,
+    p_user_id => '00000000-0000-0000-0000-0000000000a1', p_org_slug => null,
+    p_scope => 'project::managed', p_key => 'sar-missing', p_force => false,
     p_key_scopes => array['project::managed']);
-  assert (not r.archived) and (not r.existed),
-    format('SAR-3: a missing key must report existed=false / not_found (existed=%s)', r.existed);
+  assert (not r.archived) and (not r.existed), 'SAR-3: a missing key must report existed=false';
 
-  -- (4) the scope allowlist STILL bounds a scoped key: a scope OUTSIDE the
-  --     allowlist is refused with LK002 before any widening can reach it.
+  -- (4) the allowlist still bounds a scoped key.
   begin
     perform memory_delete(
-      p_user_id    => '00000000-0000-0000-0000-0000000000a1',
-      p_org_slug   => null,
-      p_scope      => 'project::other',
-      p_key        => 'sar-out',
-      p_force      => false,
+      p_user_id => '00000000-0000-0000-0000-0000000000a1', p_org_slug => null,
+      p_scope => 'project::other', p_key => 'sar-out', p_force => false,
       p_key_scopes => array['project::managed']);
     assert false, 'SAR-4: a scope outside the allowlist must raise LK002';
-  exception when sqlstate 'LK002' then
-    null; -- expected
+  exception when sqlstate 'LK002' then null;
   end;
-  select count(*) into v_count from memories
-    where scope = 'project::other' and key = 'sar-out' and archived_at is null;
-  assert v_count = 1, 'SAR-4: the out-of-allowlist row must be untouched';
 
   reset role;
   perform set_config('request.jwt.claims', '', true);
 
-  -- (5) a raw AUTHENTICATED caller cannot widen with a request-supplied
-  --     p_key_scopes — auth.uid() pins the actor (00046), so B's row survives
-  --     and `existed` does not leak it. User C (…c3) is the would-be attacker.
+  -- (5) a raw authenticated caller cannot name another actor.
   set local role authenticated;
   perform set_config('request.jwt.claims',
     '{"sub":"00000000-0000-0000-0000-0000000000c3","role":"authenticated"}', true);
   select * into r from memory_delete(
-    p_user_id    => '00000000-0000-0000-0000-0000000000a1',   -- spoofed; ignored off service_role
-    p_org_slug   => null,
-    p_scope      => 'project::managed',
-    p_key        => 'sar-keep',
-    p_force      => false,
-    p_key_scopes => array['project::managed']);               -- request input; must NOT widen
-  assert (not r.archived) and (not r.existed),
-    format('SAR-5: a request-supplied p_key_scopes must not let an authenticated caller widen (archived=%s existed=%s)',
-           r.archived, r.existed);
-
+    p_user_id => '00000000-0000-0000-0000-0000000000a1', p_org_slug => null,
+    p_scope => 'project::managed', p_key => 'sar-keep', p_force => false,
+    p_key_scopes => array['project::managed']);
+  assert (not r.archived) and (not r.existed), 'SAR-5: a spoofed actor must change and see nothing';
   reset role;
-  perform set_config('request.jwt.claims', '', true);
 
-  select count(*) into v_count from memories
-    where scope = 'project::managed' and key = 'sar-keep' and archived_at is null;
-  assert v_count = 1, 'SAR-5: B''s row must survive the authenticated caller''s spoof attempt';
-
-  -- (6) the org branch carries `existed` too: A (owner of phase2-org) archives
-  --     an org-owned memory and gets archived=true alongside existed=true. The
-  --     org capability gate is 00068 verbatim; this only pins the new column.
+  -- (6) the org branch carries `existed` too.
   set local role service_role;
   perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
   select * into r from memory_delete(
-    p_user_id  => '00000000-0000-0000-0000-0000000000a1',
-    p_org_slug => 'phase2-org',
-    p_scope    => 'project::managed',
-    p_key      => 'sar-org-row',
-    p_force    => false);
-  assert r.archived and r.existed and not r.deleted,
-    format('SAR-6: an org archive must report archived + existed (archived=%s existed=%s)',
-           r.archived, r.existed);
-  select count(*) into v_count from memories
-    where org_id = '00000000-0000-0000-0000-0000000000f2' and key = 'sar-org-row' and archived_at is not null;
-  assert v_count = 1, 'SAR-6: the org row must actually be archived';
+    p_user_id => '00000000-0000-0000-0000-0000000000a1', p_org_slug => 'phase2-org',
+    p_scope => 'project::managed', p_key => 'sar-org-row', p_force => false);
+  assert r.archived and r.existed and not r.deleted, 'SAR-6: an org archive must report archived + existed';
   reset role;
   perform set_config('request.jwt.claims', '', true);
 end;
 $$;
 
--- ── 85. API token scope-authorized RESTORE + not-found/forbidden signal (00072) ─
--- The restore-side symmetry of §83: a scoped key restores any writer's archived
--- row within its allowlist; an unscoped key and any non-service-role caller stay
--- own-rows-only; `existed` (scoped to ARCHIVED rows) distinguishes forbidden
--- from not_found. Rows are archived up front (archived_at set) and written by B.
+-- ── 85. Restore follows the same reach as removal (00138) ───────────────────
 insert into memories (user_id, scope, key, value, archived_at) values
-  ('00000000-0000-0000-0000-0000000000b2', 'project::rmanaged', 'res-arch', 'archived by B', now()),
-  ('00000000-0000-0000-0000-0000000000b2', 'project::rmanaged', 'res-keep', 'archived by B', now()),
-  ('00000000-0000-0000-0000-0000000000b2', 'project::rother',   'res-out',  'archived by B', now());
--- An ACTIVE (non-archived) row: there is nothing to restore, so it must read as
--- not_found (existed=false), never forbidden.
+  ('00000000-0000-0000-0000-0000000000a1', 'project::rmanaged', 'res-arch', 'archived by A', now()),
+  ('00000000-0000-0000-0000-0000000000a1', 'project::rother',   'res-out',  'archived by A', now()),
+  ('00000000-0000-0000-0000-0000000000b2', 'project::rmanaged', 'res-keep', 'archived by B', now());
 insert into memories (user_id, scope, key, value) values
-  ('00000000-0000-0000-0000-0000000000b2', 'project::rmanaged', 'res-active', 'active, by B');
+  ('00000000-0000-0000-0000-0000000000a1', 'project::rmanaged', 'res-active', 'active, by A');
 
 do $$
 declare
@@ -7149,84 +7086,37 @@ begin
   set local role service_role;
   perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
-  -- (1) scoped key restores another writer's archived in-allowlist row.
   select * into r from restore_memory(
-    p_user_id    => '00000000-0000-0000-0000-0000000000a1',
-    p_scope      => 'project::rmanaged',
-    p_key        => 'res-arch',
-    p_key_scopes => array['project::rmanaged']);
-  assert r.restored and r.existed,
-    format('SAR-R1: a scoped key must restore an in-allowlist row it does not own (restored=%s existed=%s)',
-           r.restored, r.existed);
-  select count(*) into v_count from memories
-    where scope = 'project::rmanaged' and key = 'res-arch' and archived_at is null;
-  assert v_count = 1, 'SAR-R1: the row must actually be un-archived';
+    p_user_id => '00000000-0000-0000-0000-0000000000a1', p_scope => 'project::rmanaged',
+    p_key => 'res-arch', p_key_scopes => array['project::rmanaged']);
+  assert r.restored and r.existed, 'SAR-R1: a scoped key must restore its own in-allowlist row';
 
-  -- (2) UNSCOPED key must NOT restore another writer's row; existed=true.
   select * into r from restore_memory(
-    p_user_id    => '00000000-0000-0000-0000-0000000000a1',
-    p_scope      => 'project::rmanaged',
-    p_key        => 'res-keep',
-    p_key_scopes => array[]::text[]);
-  assert (not r.restored) and r.existed,
-    format('SAR-R2: an UNSCOPED key must not restore another user''s row, existed must be true (restored=%s existed=%s)',
-           r.restored, r.existed);
-  select count(*) into v_count from memories
-    where scope = 'project::rmanaged' and key = 'res-keep' and archived_at is not null;
+    p_user_id => '00000000-0000-0000-0000-0000000000a1', p_scope => 'project::rmanaged',
+    p_key => 'res-keep', p_key_scopes => array['project::rmanaged']);
+  assert (not r.restored) and (not r.existed), 'SAR-R2: a scoped key must not restore or see another user''s row';
+  select count(*) into v_count from memories where key = 'res-keep' and archived_at is not null;
   assert v_count = 1, 'SAR-R2: the row must stay archived';
 
-  -- (3) not_found: a missing key AND an ACTIVE (nothing-to-restore) row both
-  --     report existed=false — there is no restorable row.
   select * into r from restore_memory(
-    p_user_id    => '00000000-0000-0000-0000-0000000000a1',
-    p_scope      => 'project::rmanaged',
-    p_key        => 'res-missing',
-    p_key_scopes => array['project::rmanaged']);
+    p_user_id => '00000000-0000-0000-0000-0000000000a1', p_scope => 'project::rmanaged',
+    p_key => 'res-missing', p_key_scopes => array['project::rmanaged']);
   assert (not r.restored) and (not r.existed), 'SAR-R3a: a missing key must report existed=false';
   select * into r from restore_memory(
-    p_user_id    => '00000000-0000-0000-0000-0000000000a1',
-    p_scope      => 'project::rmanaged',
-    p_key        => 'res-active',
-    p_key_scopes => array['project::rmanaged']);
-  assert (not r.restored) and (not r.existed),
-    format('SAR-R3b: an active (non-archived) row is not restorable → existed=false (existed=%s)', r.existed);
+    p_user_id => '00000000-0000-0000-0000-0000000000a1', p_scope => 'project::rmanaged',
+    p_key => 'res-active', p_key_scopes => array['project::rmanaged']);
+  assert (not r.restored) and (not r.existed), 'SAR-R3b: an active row is not restorable';
 
-  -- (4) scope allowlist still bounds a scoped key.
   begin
     perform restore_memory(
-      p_user_id    => '00000000-0000-0000-0000-0000000000a1',
-      p_scope      => 'project::rother',
-      p_key        => 'res-out',
-      p_key_scopes => array['project::rmanaged']);
+      p_user_id => '00000000-0000-0000-0000-0000000000a1', p_scope => 'project::rother',
+      p_key => 'res-out', p_key_scopes => array['project::rmanaged']);
     assert false, 'SAR-R4: a scope outside the allowlist must raise LK002';
-  exception when sqlstate 'LK002' then
-    null; -- expected
+  exception when sqlstate 'LK002' then null;
   end;
-  select count(*) into v_count from memories
-    where scope = 'project::rother' and key = 'res-out' and archived_at is not null;
-  assert v_count = 1, 'SAR-R4: the out-of-allowlist row must stay archived';
 
   reset role;
   perform set_config('request.jwt.claims', '', true);
-
-  -- (5) an authenticated caller cannot widen with request-supplied p_key_scopes.
-  set local role authenticated;
-  perform set_config('request.jwt.claims',
-    '{"sub":"00000000-0000-0000-0000-0000000000c3","role":"authenticated"}', true);
-  select * into r from restore_memory(
-    p_user_id    => '00000000-0000-0000-0000-0000000000a1',
-    p_scope      => 'project::rmanaged',
-    p_key        => 'res-keep',
-    p_key_scopes => array['project::rmanaged']);
-  assert (not r.restored) and (not r.existed),
-    format('SAR-R5: a request-supplied p_key_scopes must not let an authenticated caller widen (restored=%s existed=%s)',
-           r.restored, r.existed);
-  reset role;
-  perform set_config('request.jwt.claims', '', true);
-
-  select count(*) into v_count from memories
-    where scope = 'project::rmanaged' and key = 'res-keep' and archived_at is not null;
-  assert v_count = 1, 'SAR-R5: B''s archived row must survive the authenticated caller''s spoof attempt';
 end;
 $$;
 
@@ -13505,6 +13395,9 @@ begin
 end;
 $$;
 
+-- Claims are transaction-local; this section calls functions as the database owner.
+select set_config('request.jwt.claims', '', true);
+
 -- ── 137. the free plan's request limits (00137) ──
 -- A user with no override must be held to the raised numbers by both checks:
 -- the per-user one (600/min) and the per-token one (300/min, 10,000/day).
@@ -13524,6 +13417,303 @@ begin
     '137: the per-token minute limit must be 300';
   assert lorekit_get_limit(v_user, 'max_memories') = 5000,
     '137: the memory cap must not change';
+end;
+$$;
+
+-- ── 138. A function acts only for its caller, and a key only narrows (00138) ─
+select set_config('request.jwt.claims', '', true);
+
+insert into auth.users (instance_id, id, aud, role, email, created_at, updated_at)
+select '00000000-0000-0000-0000-000000000000', ('00000000-0000-0000-0000-00000000136'::text || n)::uuid,
+       'authenticated', 'authenticated', 'lk-mig-136-' || n || '@test.local', now(), now()
+  from generate_series(1, 4) n;
+
+-- …1 owner, …2 stranger, …3 viewer, …4 member
+create temp table who136 as select
+  '00000000-0000-0000-0000-000000001361'::uuid as owner,
+  '00000000-0000-0000-0000-000000001362'::uuid as stranger,
+  '00000000-0000-0000-0000-000000001363'::uuid as viewer,
+  '00000000-0000-0000-0000-000000001364'::uuid as member,
+  '00000000-0000-0000-0000-000000001370'::uuid as org;
+
+insert into orgs (id, slug, name, created_by) select org, 'org-136', 'org-136', owner from who136;
+insert into org_members (org_id, user_id, role)
+select org, owner, 'owner' from who136 union all
+select org, viewer, 'viewer' from who136 union all
+select org, member, 'member' from who136
+on conflict do nothing;
+
+-- Every read a key can reach, called as `p_uid` with a scope list naming the
+-- owner's scope. The result is one text per function, to compare over time.
+create function pg_temp.reads136(p_uid uuid, p_probe uuid) returns table (fn text, result text)
+language plpgsql as $$
+declare
+  f text;
+  args text;
+begin
+  for f in
+    select p.proname from pg_proc p
+     where p.pronamespace = 'public'::regnamespace
+       and pg_get_function_identity_arguments(p.oid) ~ 'p_key_scopes'
+       and p.proname not in ('memory_write', 'memory_delete', 'restore_memory')
+     order by 1
+  loop
+    args := format('p_user_id => %L::uuid, p_key_scopes => array[''project::s136'']', p_uid);
+    if f like 'lorekit_memory_pivot%' then args := args || ', p_row_facet => ''scope'', p_col_facet => ''tag'''; end if;
+    if f = 'lorekit_memory_neighbours' then args := args || format(', p_memory_id => %L::uuid', p_probe); end if;
+    if f = 'lorekit_memory_utility_rows' then args := args || ', p_utility => ''unproven'''; end if;
+    fn := f;
+    execute format('select coalesce(string_agg(to_jsonb(x)::text, %L order by to_jsonb(x)::text), %L) from %I(%s) x',
+                   E'\n', '', f, args) into result;
+    return next;
+  end loop;
+end;
+$$;
+
+create temp table seen136 (phase text, fn text, result text);
+
+do $$
+declare w who136%rowtype; v_probe uuid := '00000000-0000-0000-0000-000000001379';
+begin
+  select * into w from who136;
+  perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
+  insert into seen136 select 'before', * from pg_temp.reads136(w.stranger, v_probe);
+
+  insert into memories (id, user_id, scope, key, value, tags, source_agent, read_count)
+  values (v_probe, w.owner, 'project::s136', 'owner-key', 'owner secret', array['owner-tag'], 'owner-agent', 20);
+  insert into memories (user_id, scope, key, value, tags) values
+    (w.owner, 'project::s136', 'owner-key-2', 'owner secret 2', array['owner-tag']),
+    (w.owner, 'project::s136-other', 'outside', 'outside the list', '{}');
+  insert into memories (org_id, scope, key, value, tags) select w.org, 'project::s136', 'org-key', 'org value', array['org-tag'];
+  insert into memories (user_id, scope, key, value, archived_at) values
+    (w.owner, 'project::s136', 'owner-archived', 'old', now() - interval '90 days');
+  insert into memory_read_daily (memory_id, day, read_kind, count) values (v_probe, current_date, 'bulk', 20);
+
+  insert into seen136 select 'after', * from pg_temp.reads136(w.stranger, v_probe);
+  insert into seen136 select 'owner', * from pg_temp.reads136(w.owner, v_probe);
+  insert into seen136 select 'viewer', * from pg_temp.reads136(w.viewer, v_probe);
+  perform set_config('request.jwt.claims', '', true);
+end;
+$$;
+
+do $$
+declare v_bad text; v_n int;
+begin
+  select string_agg(a.fn, ', ') into v_bad
+    from seen136 a join seen136 b on b.phase = 'after' and b.fn = a.fn
+   where a.phase = 'before' and a.result is distinct from b.result;
+  assert v_bad is null, format('138 reads: another user''s records changed what a scoped key sees: %s', v_bad);
+  -- Controls, so the comparison above cannot pass by returning nothing.
+  select count(*) into v_n from seen136 where phase = 'owner' and fn in ('lorekit_memory_list','lorekit_memory_scopes','lorekit_memory_tags') and result ~ 'owner-|s136';
+  assert v_n = 3, format('138 reads: the owner''s own key must still see its records (%s of 3)', v_n);
+  assert (select result from seen136 where phase = 'owner' and fn = 'lorekit_memory_list') !~ 'outside',
+    '138 reads: the scope list must still narrow the owner''s key';
+  select count(*) into v_n from seen136 where phase = 'viewer' and fn in ('lorekit_memory_list','lorekit_memory_scopes','lorekit_memory_tags') and result ~ 'org-|s136';
+  assert v_n = 3, format('138 reads: a member''s key must still read the org (%s of 3)', v_n);
+  assert (select result from seen136 where phase = 'viewer' and fn = 'lorekit_memory_list') !~ 'owner-key',
+    '138 reads: a co-member must not read personal records';
+end;
+$$;
+
+-- A stranger's scoped key on every write path leaves the owner's and the org's rows as they were.
+create function pg_temp.state136() returns text language sql as $$
+  select md5(string_agg(concat_ws('|', id, user_id, org_id, value, tags, archived_at, protected, seen_count, version, cited_count, read_count), ';' order by id))
+    from memories
+   where user_id = (select owner from who136) or org_id = (select org from who136)
+$$;
+
+do $$
+declare
+  w who136%rowtype; v_before text; r record; v_n int;
+  k constant text[] := array['project::s136'];
+  v_probe constant uuid := '00000000-0000-0000-0000-000000001379';
+begin
+  select * into w from who136;
+  v_before := pg_temp.state136();
+  perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
+
+  perform memory_write(p_user_id => w.stranger, p_scope => 'project::s136', p_key => 'owner-key', p_value => 'mine', p_key_scopes => k);
+  perform memory_write(p_user_id => w.stranger, p_scope => 'project::s136', p_key => 'org-key', p_value => 'mine', p_key_scopes => k);
+  begin
+    perform memory_write(p_user_id => w.stranger, p_scope => 'project::s136', p_key => 'owner-key-2', p_value => 'x', p_edit => true, p_key_scopes => k);
+    assert false, '138 write: editing another user''s record must not find it';
+  exception when no_data_found then null;
+  end;
+  begin
+    perform memory_write(p_user_id => w.stranger, p_scope => 'project::s136', p_key => 'org-key', p_value => 'x', p_org_slug => 'org-136', p_key_scopes => k);
+    assert false, '138 write: a non-member must not write to the org';
+  exception when sqlstate 'LK002' then null;
+  end;
+  begin
+    perform memory_write(p_user_id => w.stranger, p_scope => 'project::s136', p_key => 'link', p_value => 'x', p_supersedes => v_probe, p_key_scopes => k);
+    assert false, '138 write: supersedes must not name another user''s record';
+  exception when raise_exception then null;
+  end;
+  perform memory_delete(p_user_id => w.stranger, p_scope => 'project::s136', p_key => 'owner-key-2', p_force => true, p_key_scopes => k);
+  perform restore_memory(p_user_id => w.stranger, p_scope => 'project::s136', p_key => 'owner-archived', p_key_scopes => k);
+  assert not lorekit_memory_protect(w.stranger, 'project::s136', 'owner-key-2', true), '138 protect: not the stranger''s record';
+  perform purge_archived_memories(w.stranger, 1);
+  perform purge_expired_memories(w.stranger);
+  perform lorekit_groom_run(w.stranger, 'project::s136', p_min_age_days => 0, p_tags => array['owner-tag']);
+  perform lorekit_groom_run(w.stranger, 'global', p_tags => array['owner-tag']);
+  select count(*) into v_n from lorekit_groom_candidates(w.stranger, 'global', p_tags => array['owner-tag']);
+  assert v_n = 0, '138 groom: a stranger''s candidates must not include the owner''s records';
+  assert lorekit_record_memory_citations(w.stranger, null, array['project::s136'], array['owner-key-2'], null, array[v_probe]) = 0,
+    '138 citations: another user''s record takes no credit';
+  assert pg_temp.state136() = v_before, '138 write: a stranger''s scoped key changed the owner''s or the org''s records';
+
+  -- Org records: without `org`, the caller's role still applies.
+  perform memory_delete(p_user_id => w.viewer, p_scope => 'project::s136', p_key => 'org-key', p_force => false, p_key_scopes => k);
+  perform memory_delete(p_user_id => w.viewer, p_scope => 'project::s136', p_key => 'org-key', p_force => true);
+  perform memory_delete(p_user_id => w.member, p_scope => 'project::s136', p_key => 'org-key', p_force => true);
+  perform memory_delete(p_user_id => w.owner, p_scope => 'project::s136', p_key => 'org-key', p_force => true, p_key_org_access => 'personal');
+  assert pg_temp.state136() = v_before, '138 org: a viewer, a member hard delete, or a personal-only key changed an org record';
+  select * into r from memory_delete(p_user_id => w.member, p_scope => 'project::s136', p_key => 'org-key');
+  assert r.archived, '138 org: a member must still archive an org record without naming the org';
+  select * into r from restore_memory(p_user_id => w.member, p_scope => 'project::s136', p_key => 'org-key');
+  assert r.restored, '138 org: a member must still restore it';
+  select * into r from memory_delete(p_user_id => w.owner, p_scope => 'project::s136', p_key => 'owner-key-2', p_key_scopes => k);
+  assert r.archived, '138 own: the owner''s scoped key must still archive its own record';
+
+  perform set_config('request.jwt.claims', '', true);
+end;
+$$;
+
+-- Signed-in and anonymous callers, directly against the database.
+do $$
+declare
+  w who136%rowtype; v_sql text; v_policy uuid; v_n int; v_events int;
+  calls text[];
+begin
+  select * into w from who136;
+  calls := array[
+    format('select count(*) from lorekit_groom_candidates(%L, ''global'')', w.owner),
+    format('select count(*) from lorekit_groom_run(%L, ''global'')', w.owner),
+    format('select lorekit_memory_protect(%L, ''project::s136'', ''owner-key'', true)', w.owner),
+    format('select count(*) from lorekit_policy_create(%L, ''global'', ''x'', ''auto'', true)', w.owner),
+    format('select count(*) from lorekit_policy_list(%L)', w.owner),
+    format('select count(*) from lorekit_policy_update(%L, %L, ''{"enabled":true}'')', w.owner, w.org),
+    format('select count(*) from lorekit_policy_delete(%L, %L)', w.owner, w.org),
+    format('select count(*) from lorekit_check_rate_limit(%L, 60)', w.owner),
+    format('select count(*) from lorekit_usage_stats(%L)', w.owner)];
+
+  -- A policy of the owner, so update/delete have a row to reach for.
+  select id into v_policy from lorekit_policy_create(w.owner, 'project::s136', 'mine');
+  calls[6] := format('select count(*) from lorekit_policy_update(%L, %L, ''{"enabled":true}'')', w.owner, v_policy);
+  calls[7] := format('select count(*) from lorekit_policy_delete(%L, %L)', w.owner, v_policy);
+  select count(*) into v_events from usage_events where user_id = w.owner;
+
+  foreach v_sql in array calls loop
+    set local role authenticated;
+    perform set_config('request.jwt.claims', jsonb_build_object('sub', w.stranger, 'role', 'authenticated')::text, true);
+    begin
+      execute v_sql;
+      assert false, format('138 caller: signed-in user ran for another user: %s', v_sql);
+    exception when sqlstate 'LK002' then null;
+    end;
+    reset role;
+    set local role anon;
+    perform set_config('request.jwt.claims', '{"role":"anon"}', true);
+    begin
+      execute v_sql;
+      assert false, format('138 caller: anon ran: %s', v_sql);
+    exception when insufficient_privilege then null;
+    end;
+    reset role;
+  end loop;
+
+  set local role authenticated;
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', w.stranger, 'role', 'authenticated')::text, true);
+  perform lorekit_record_usage_event(p_user_id => w.owner, p_tool_name => 'memory.read', p_auth_type => 'jwt', p_outcome => 'ok');
+  perform lorekit_record_memory_reads(array['00000000-0000-0000-0000-000000001379']::uuid[], 'bulk');
+  begin
+    insert into memories (user_id, org_id, scope, key, value) values (w.stranger, w.org, 'project::s136', 'planted', 'x');
+    assert false, '138 rls: a signed-in user must not insert into an org directly';
+  exception when insufficient_privilege then null;
+  end;
+  insert into memories (user_id, scope, key, value) values (w.stranger, 'project::s136', 'own-direct', 'x');
+  begin
+    update memories set org_id = w.org where user_id = w.stranger and key = 'own-direct';
+    assert false, '138 rls: a signed-in user must not move a record into an org directly';
+  exception when insufficient_privilege then null;
+  end;
+  update memories set value = 'edited' where user_id = w.stranger and key = 'own-direct';
+  -- Naming another user on any read either raises or answers about the caller.
+  assert not exists (select 1 from pg_temp.reads136(w.owner, '00000000-0000-0000-0000-000000001379') r
+                      where r.result ~ 'owner-tag|owner-agent|owner-key-2|outside|org-tag'),
+    '138 reads: a signed-in user read another user''s records by naming them';
+  reset role;
+  assert (select count(*) from usage_events where user_id = w.owner) = v_events, '138 usage: no event for another user';
+  assert (select read_count from memories where id = '00000000-0000-0000-0000-000000001379') = 20, '138 reads: another user''s counter must not move';
+
+  -- The signed-in dashboard path keeps working for the caller's own id.
+  set local role authenticated;
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', w.owner, 'role', 'authenticated')::text, true);
+  select count(*) into v_n from lorekit_groom_candidates(w.owner, 'project::s136');
+  assert v_n > 0, '138 dashboard: grooming preview must work for the caller';
+  perform lorekit_groom_run(w.owner, 'project::s136-other');
+  assert lorekit_memory_protect(w.owner, 'project::s136', 'owner-key', true), '138 dashboard: protect';
+  select count(*) into v_n from lorekit_policy_update(w.owner, v_policy, '{"name":"renamed"}');
+  assert v_n = 1, '138 dashboard: policy update';
+  select count(*) into v_n from lorekit_policy_list(w.owner);
+  assert v_n = 1, '138 dashboard: policy list';
+  select count(*) into v_n from lorekit_policy_delete(w.owner, v_policy);
+  assert v_n = 1, '138 dashboard: policy delete';
+  perform lorekit_record_memory_reads(array['00000000-0000-0000-0000-000000001379']::uuid[], 'bulk');
+  reset role;
+  assert (select read_count from memories where id = '00000000-0000-0000-0000-000000001379') = 21, '138 dashboard: own reads still count';
+  perform set_config('request.jwt.claims', '', true);
+end;
+$$;
+
+-- No SECURITY DEFINER function that takes a user id may be runnable by anon or a
+-- signed-in user without checking the caller. The exceptions are read-only
+-- membership/limit lookups that row-level policies and triggers call.
+do $$
+declare v_bad text;
+begin
+  select string_agg(p.oid::regprocedure::text, ', ') into v_bad
+    from pg_proc p
+   where p.pronamespace = 'public'::regnamespace
+     and p.prosecdef
+     and p.prorettype <> 'trigger'::regtype
+     and pg_get_function_identity_arguments(p.oid) ~ '(^|, )p_(actor_)?user_id |p_actor'
+     and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute'))
+     and regexp_replace(p.prosrc, '--[^\n]*', '', 'g') !~ 'lorekit_assert_caller|lorekit_org_actor|auth\.uid\(\)'
+     and p.proname not in ('lorekit_member_org_ids', 'lorekit_org_role', 'lorekit_org_can', 'lorekit_get_limit');
+  assert v_bad is null, format('138 guard: these act for any user id without checking the caller: %s', v_bad);
+
+end;
+$$;
+
+-- ── 138b. A soft-deleted org's records are out of reach without `org` (00138) ─
+do $$
+declare
+  v_user constant uuid := '00000000-0000-0000-0000-000000013801';
+  v_org  constant uuid := '00000000-0000-0000-0000-000000013802';
+  r record;
+begin
+  insert into auth.users (id) values (v_user);
+  insert into orgs (id, slug, name, created_by) values (v_org, 'gone-138', 'gone', v_user);
+  insert into org_members (org_id, user_id, role) values (v_org, v_user, 'owner') on conflict do nothing;
+  insert into memories (org_id, scope, key, value) values (v_org, 'global', 'gone-live', 'org row');
+  insert into memories (org_id, scope, key, value, archived_at) values (v_org, 'global', 'gone-old', 'org row', now());
+  update orgs set deleted_at = now() where id = v_org;
+
+  perform set_config('request.jwt.claims',
+    jsonb_build_object('sub', v_user, 'role', 'authenticated')::text, true);
+
+  select * into r from memory_delete(v_user, null, 'global', 'gone-live', false);
+  assert not r.archived and not r.existed, '138b: archive reached a deleted org';
+  select * into r from memory_delete(v_user, null, 'global', 'gone-live', true);
+  assert not r.deleted and not r.existed, '138b: hard delete reached a deleted org';
+  select * into r from restore_memory(v_user, 'global', 'gone-old');
+  assert not r.restored and not r.existed, '138b: restore reached a deleted org';
+
+  perform set_config('request.jwt.claims', '', true);
+  assert (select count(*) from memories where org_id = v_org) = 2, '138b: the org rows must remain';
+  assert (select archived_at is null from memories where org_id = v_org and key = 'gone-live'),
+    '138b: the live org row was archived';
 end;
 $$;
 

@@ -116,9 +116,8 @@ export async function handleRemove(
     );
   }
 
-  // Personal scope+key: route through memory_delete (00071) so a scoped key
-  // manages any writer's row within its allowlist — symmetric with the org
-  // branch above and the MCP `memory.delete` tool — and so the RPC's `existed`
+  // No `org`: route through memory_delete (00071), symmetric with the org
+  // branch above and the MCP `memory.delete` tool, so the RPC's `existed`
   // distinguishes 403 (present, not this token's to remove) from 404. The RPC
   // is keyed on (scope,key) and has no id parameter, so the `/:id` form below
   // stays a direct own-row update.
@@ -314,12 +313,11 @@ interface PersonalRemoveInput {
 }
 
 /**
- * The personal `scope+key` branch. Calls `memory_delete` with `p_org_slug` null
- * and the calling key's scoping, so a scoped key manages any writer's row within
- * its allowlist (00071) and an unscoped key stays own-rows-only — the same rule
- * the MCP tool now uses. `existed` turns a 0-row result into a 403 (present but
- * not this token's to remove) rather than a 404 that sends the caller hunting a
- * data bug.
+ * The `scope+key` branch without `org`. Calls `memory_delete` with `p_org_slug`
+ * null and the calling key's scoping; the RPC reaches the caller's own rows and
+ * what their org role allows — the same rule as the MCP tool. `existed` turns a
+ * 0-row result into a 403 (visible but not this caller's to remove) rather than
+ * a 404 that sends the caller hunting a data bug.
  */
 async function removePersonalByKey(
   { tracedDb, db, auth, span, cors }: OrgRemoveCtx,
