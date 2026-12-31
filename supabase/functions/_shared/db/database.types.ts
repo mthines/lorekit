@@ -188,7 +188,6 @@ export type Database = {
           expires_at: string | null
           fts: unknown
           id: string
-          kept_personal: boolean
           key: string
           org_id: string | null
           origin_branch: string | null
@@ -215,7 +214,6 @@ export type Database = {
           expires_at?: string | null
           fts?: unknown
           id?: string
-          kept_personal?: boolean
           key: string
           org_id?: string | null
           origin_branch?: string | null
@@ -242,7 +240,6 @@ export type Database = {
           expires_at?: string | null
           fts?: unknown
           id?: string
-          kept_personal?: boolean
           key?: string
           org_id?: string | null
           origin_branch?: string | null
@@ -311,6 +308,27 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      memory_personal_keys: {
+        Row: {
+          created_at: string
+          key: string
+          scope: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          key: string
+          scope: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          key?: string
+          scope?: string
+          user_id?: string
+        }
+        Relationships: []
       }
       memory_read_daily: {
         Row: {
