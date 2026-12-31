@@ -224,8 +224,10 @@ never reach its own limit. 00137 raises the free defaults:
 - **600 a minute per user** (was 120): two tokens at full speed. The account
   ceiling is above the one measured CLI bulk run (475/min), but a single token
   still stops at 300/min.
-- **300 a minute per token** (was 240): a runaway-loop guard, and one token takes
-  at most half of its account's minute.
+- **300 a minute per token** (was 240): a runaway-loop guard. The requests it
+  lets through take at most half of the account's minute, but requests refused
+  over MCP count toward that minute too, so a token that keeps sending more than
+  600 a minute also gets the account's other MCP requests refused.
 - **10,000 a day per token** (was 5,000): about 3× the largest day of any account
   but the runaway one (3,364 over 30 days). One token can then reach ~300k
   invocations a month, against a free-tier quota of 500k for the whole project,
