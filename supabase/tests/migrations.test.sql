@@ -3538,7 +3538,7 @@ declare
   -- p_key_org_ids → 20 args); 00119 inserted p_attributes, p_content_type and
   -- p_supersedes after p_host (23 args); 00120 appended p_expected_version
   -- (24 args); 00126 appended p_edit (25 args).
-  v_sig text := 'memory_write(uuid, text, text, text, text[], text, text, timestamp with time zone, text, integer, boolean, text, text, text, integer, text, text, jsonb, text, uuid, text[], text, uuid[], integer, boolean)';
+  v_sig text := 'memory_write(uuid, text, text, text, text[], text, text, timestamp with time zone, text, integer, boolean, text, text, text, integer, text, text, jsonb, text, uuid, text[], text, uuid[], integer, boolean, boolean)';
 begin
   assert has_function_privilege('anon', v_sig, 'EXECUTE'),
     'origin: anon must have EXECUTE on the widened memory_write';
@@ -13750,6 +13750,119 @@ begin
   assert v_blocked, 'a signed-in user registered a webhook secret for a repo';
   assert v_updated = 0, 'a signed-in user repointed a webhook secret to another repo';
   assert v_seen = 1, 'the owner can no longer read their own webhook secret';
+end;
+$$;
+
+-- ── 140. a binding keeps listed key prefixes personal (00140) ───────────────
+select set_config('request.jwt.claims', '', true);
+do $$
+declare
+  v_owner  constant uuid := '00000000-0000-0000-0000-000000014001';
+  v_member constant uuid := '00000000-0000-0000-0000-000000014002';
+  v_org    constant uuid := '00000000-0000-0000-0000-000000014003';
+  v_scope  constant text := 'project::p140';
+  r record;
+  v_failed boolean;
+  v_prefixes text[];
+begin
+  insert into auth.users (id) values (v_owner), (v_member);
+  insert into orgs (id, slug, name, created_by) values (v_org, 'org-140', 'o', v_owner);
+  insert into org_members (org_id, user_id, role) values (v_org, v_owner, 'owner'), (v_org, v_member, 'member')
+    on conflict do nothing;
+  insert into org_scope_bindings (org_id, scope, created_by) values (v_org, v_scope, v_owner);
+
+  -- A binding with no prefixes routes as before.
+  select * into r from memory_write(v_owner, v_scope, 'user::before', 'v');
+  assert r.org_routed, '140: a binding with no prefixes must still route to the org';
+
+  -- Only an admin or owner sets them.
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', v_member, 'role', 'authenticated')::text, true);
+  v_failed := false;
+  begin
+    perform lorekit_scope_set_personal_prefixes(v_org, v_scope, array['user::']);
+  exception when sqlstate 'LK002' then v_failed := true;
+  end;
+  assert v_failed, '140: a member set personal prefixes';
+
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', v_owner, 'role', 'authenticated')::text, true);
+  foreach v_prefixes slice 1 in array array[array[''], array[' x'], array[repeat('a', 201)]] loop
+    v_failed := false;
+    begin
+      perform lorekit_scope_set_personal_prefixes(v_org, v_scope, v_prefixes);
+    exception when sqlstate 'P0001' then v_failed := true;
+    end;
+    assert v_failed, format('140: accepted the prefix %L', v_prefixes[1]);
+  end loop;
+  v_failed := false;
+  begin
+    perform lorekit_scope_set_personal_prefixes(v_org, 'project::unbound', array['user::']);
+  exception when sqlstate 'P0001' then v_failed := true;
+  end;
+  assert v_failed, '140: set prefixes on a scope that is not bound';
+  perform lorekit_scope_set_personal_prefixes(v_org, v_scope, array['user::', 'user::']);
+  assert (select personal_prefixes from org_scope_bindings where scope = v_scope) = array['user::'],
+    '140: prefixes must be stored once each';
+  -- The edge's service role passes the resolved user, for the rest.
+  perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
+
+  -- Routing.
+  select * into r from memory_write(v_owner, v_scope, 'user::a', 'mine');
+  assert not r.org_routed and r.binding_org_slug is null, '140: an excepted key must stay personal';
+  select * into r from memory_write(v_owner, v_scope, 'lesson', 'shared');
+  assert r.org_routed, '140: other keys must still route to the org';
+  select * into r from memory_write(v_owner, v_scope, 'not-user::a', 'shared');
+  assert r.org_routed, '140: a prefix matches the start of a key only';
+  select * into r from memory_write(v_owner, v_scope, 'user::b', 'org copy', p_org_slug => 'org-140');
+  assert r.org_routed, '140: an explicit org wins over a prefix';
+  select * into r from memory_write(v_owner, v_scope, 'just-mine', 'mine', p_personal => true);
+  assert not r.org_routed, '140: a personal write must stay personal';
+  v_failed := false;
+  begin
+    perform memory_write(v_owner, v_scope, 'both', 'v', p_org_slug => 'org-140', p_personal => true);
+  exception when sqlstate 'P0001' then v_failed := true;
+  end;
+  assert v_failed, '140: accepted personal together with an org';
+  assert not exists (select 1 from memories where key = 'both'), '140: the refused write left a row';
+
+  -- A personal row beside the org row with the same key.
+  select * into r from memory_write(v_owner, v_scope, 'user::b', 'mine');
+  perform memory_write(v_owner, v_scope, 'user::b', 'mine, edited', p_edit => true);
+  assert (select value from memories where key = 'user::b' and user_id = v_owner) = 'mine, edited',
+    '140: edit must reach the personal row';
+  assert (select value from memories where key = 'user::b' and org_id = v_org) = 'org copy',
+    '140: edit changed the org row';
+  perform memory_write(v_owner, v_scope, 'user::b', 'mine, checked', p_expected_version => r.version + 1);
+
+  select * into r from memory_delete(v_owner, null, v_scope, 'user::b', false);
+  assert r.archived, '140: archive must reach the personal row';
+  assert (select archived_at is null from memories where key = 'user::b' and org_id = v_org),
+    '140: archive without org reached the org row';
+  perform memory_delete(v_owner, 'org-140', v_scope, 'user::b', false);
+  assert (select archived_at is not null from memories where key = 'user::b' and org_id = v_org),
+    '140: archive with org must reach the org row';
+  select * into r from restore_memory(v_owner, v_scope, 'user::b');
+  assert r.restored, '140: restore must reach the personal row';
+  assert (select archived_at is not null from memories where key = 'user::b' and org_id = v_org),
+    '140: restore without org reached the org row';
+  select * into r from memory_delete(v_owner, null, v_scope, 'user::b', true);
+  assert r.deleted, '140: hard delete must reach the personal row';
+  assert exists (select 1 from memories where key = 'user::b' and org_id = v_org),
+    '140: hard delete without org reached the org row';
+
+  -- Only an org row left: without org there is nothing to act on.
+  select * into r from memory_delete(v_owner, null, v_scope, 'user::before', false);
+  assert not r.archived and not r.existed, '140: an excepted key named an org row';
+
+  -- A key that may not write personal memories is refused, not routed.
+  v_failed := false;
+  begin
+    perform memory_write(v_owner, v_scope, 'user::orgs-only', 'v',
+      p_key_org_access => 'orgs_only', p_key_org_ids => array[v_org]);
+  exception when sqlstate 'LK002' then v_failed := true;
+  end;
+  assert v_failed, '140: an orgs-only key wrote an excepted key';
+  assert not exists (select 1 from memories where key = 'user::orgs-only'), '140: the refused write left a row';
+  perform set_config('request.jwt.claims', '', true);
 end;
 $$;
 
