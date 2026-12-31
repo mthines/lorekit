@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.85.2](https://github.com/mthines/lorekit/compare/cli-v1.85.1...cli-v1.85.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* **cli:** report a clean show miss as not_found ([#809](https://github.com/mthines/lorekit/issues/809)) ([aed1a7b](https://github.com/mthines/lorekit/commit/aed1a7b726117c630d8f8860c55ea3283638d91a))
+
 ## [1.85.1](https://github.com/mthines/lorekit/compare/cli-v1.85.0...cli-v1.85.1) (2026-12-31)
 
 
