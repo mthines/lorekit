@@ -99,6 +99,18 @@ is routed to the org automatically:
   from a token limited to selected orgs (`orgs_only`), which may not write
   personal memories: that write is refused (`key_personal_denied`) instead.
 - An **explicit `org`** parameter always takes precedence over the binding.
+- **`personal: true`** (CLI `--personal`) saves that one record to your personal
+  lore. It cannot be combined with `org`.
+- Every write answers with `org`: where the record landed, `null` for personal.
+
+**Keeping some records personal.** A binding can list up to 20 **personal key
+prefixes**, such as `user::`. A write without `org` whose key starts with one
+stays in the writer's personal lore. So do `expected_version` checks, edits,
+archive, delete and restore without `org` on such a key: they act on your
+personal record and never on the org's record with the same key. Pass `org` to
+reach that one. A token limited to selected orgs is refused on these keys,
+because it may not write personal memories. Records already in the org stay
+where they are.
 
 Binding is server-side truth (an `org_scope_bindings` row), not the advisory
 `.lorekit/config.json`. Authorization to *create* a binding requires an
@@ -134,7 +146,8 @@ entirely.
 **Settings → Shared scopes** (admin/owner): the dashboard lists the org's bound
 scopes and lets you add or remove them. To bind a new scope, enter the scope
 string (e.g. `repo::owner/name`) — or a wildcard (e.g. `repo::owner/*`) — and
-click **Bind scope**. To remove one, click **Unbind** and confirm. The
+click **Bind scope**. **Keep keys personal** under a scope edits its personal key
+prefixes. To remove a binding, click **Unbind** and confirm. The
 Explorer's per-scope "shared with {org}" badge is a planned fast-follow.
 
 ---
