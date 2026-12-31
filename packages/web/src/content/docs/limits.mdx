@@ -31,7 +31,7 @@ LoreKit answers HTTP `429 Too Many Requests` with a `Retry-After` header: the nu
 
 ```json
 {
-  "error": "This API token has used its daily request limit of 10000 (counted per token, per UTC day). Retry after 9 hours. ...",
+  "error": "This API token has used its daily request limit of 10000 ...",
   "code": "rate_limited",
   "retryAfterSeconds": 32000,
   "limit_scope": "token",
