@@ -90,8 +90,14 @@ const USER_ID = 'user-1';
 const ALLOWED_SCOPE = 'repo::mthines/a';
 const FENCED_SCOPE = 'repo::other/b';
 
-const RESTRICTED_EXACT: KeyRestriction = { scopes: [ALLOWED_SCOPE], orgAccess: 'all', orgIds: [] };
-const RESTRICTED_WILDCARD: KeyRestriction = { scopes: ['repo::mthines/*'], orgAccess: 'all', orgIds: [] };
+// A `repo::` rule also reaches the repo's branch records, so both fixtures cover them.
+const RESTRICTED_EXACT: KeyRestriction = {
+  scopes: [ALLOWED_SCOPE, 'branch::mthines/a::*'], orgAccess: 'all', orgIds: [],
+};
+const RESTRICTED_WILDCARD: KeyRestriction = {
+  scopes: ['repo::mthines/*', 'branch::mthines/*'], orgAccess: 'all', orgIds: [],
+};
+const REPO_ONLY: KeyRestriction = { scopes: [ALLOWED_SCOPE], orgAccess: 'all', orgIds: [] };
 
 function makePolicyRow(overrides: Record<string, unknown>) {
   return {
@@ -306,6 +312,18 @@ Deno.test('toolGroomRun: an allowed STORED scope via policy_id reaches lorekit_g
     db as never, { policy_id: 'p-allowed' }, USER_ID, new FakeSpan() as never, RESTRICTED_EXACT,
   );
   assert(calls.includes('lorekit_groom_run'));
+});
+
+Deno.test('toolGroomRun: a key listing the repo but not its branches throws and never reaches lorekit_groom_run', async () => {
+  const calls: string[] = [];
+  const db = createMockDb({}, calls);
+  await assertRejects(
+    () => toolGroomRun(
+      db as never, { scope: ALLOWED_SCOPE }, USER_ID, new FakeSpan() as never, REPO_ONLY,
+    ),
+    KeyScopeDeniedError,
+  );
+  assert(!calls.includes('lorekit_groom_run'), 'lorekit_groom_run must never be called on denial');
 });
 
 // ── Unrestricted key is untouched ────────────────────────────────────────────
