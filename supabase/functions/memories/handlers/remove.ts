@@ -313,11 +313,8 @@ interface PersonalRemoveInput {
 }
 
 /**
- * The `scope+key` branch without `org`. Calls `memory_delete` with `p_org_slug`
- * null and the calling key's scoping; the RPC reaches the caller's own rows and
- * what their org role allows — the same rule as the MCP tool. `existed` turns a
- * 0-row result into a 403 (visible but not this caller's to remove) rather than
- * a 404 that sends the caller hunting a data bug.
+ * Removes by `scope+key` without `org` through `memory_delete`, whose `existed` turns a 0-row
+ * result into a 403 (visible but not this caller's to remove) rather than a 404.
  */
 async function removePersonalByKey(
   { tracedDb, db, auth, span, cors }: OrgRemoveCtx,

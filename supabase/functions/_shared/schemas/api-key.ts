@@ -164,12 +164,8 @@ export function scopeAllowedByKey(patterns: readonly string[], scope: string | n
 }
 
 /**
- * May a key with this allowlist groom `scope`, or save a policy on it?
- *
- * As `scopeAllowedByKey`, for every scope the run reaches: a `global` run
- * reaches every scope, so a scope-limited key may not start one even when its
- * list names `global`, and a `repo::` run also reaches that repo's branches,
- * so the list must cover all of them (`branch::owner/repo::*`).
+ * May this allowlist groom or save a policy on `scope`, covering all the run reaches (every scope
+ * for `global`, so never a scope-limited key; every `branch::owner/repo::*` too for `repo::`)?
  */
 export function groomScopeAllowedByKey(patterns: readonly string[], scope: string): boolean {
   if (patterns.length === 0) return true;
