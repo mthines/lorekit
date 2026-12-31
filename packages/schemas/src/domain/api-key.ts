@@ -227,8 +227,18 @@ export function narrowByKeyScope<T extends { scope: string }>(
  * new caller (the retention/groom gate) phrase the SAME denial instead of
  * drifting to a second wording, per the "one canonical denial message"
  * decision.
+ *
+ * `global` words it differently: listing `global` lets a key use the scope but
+ * not groom it (`groomScopeAllowedByKey`), so "widen it" would be a dead end.
  */
 export function keyScopeDeniedMessage(scope: string): string {
+  if (scope === 'global') {
+    return (
+      'This token is not allowed to use the scope "global". It is restricted to specific scopes: '
+      + 'its list must name "global" to read or write it, and a "global" grooming rule needs a key '
+      + 'with no scope list.'
+    );
+  }
   return (
     `This token is not allowed to use the scope "${scope}". `
     + 'It is restricted to specific scopes — widen it in the dashboard under Settings → API keys.'
