@@ -237,9 +237,11 @@ test('a personal write during an outage fails and is never sent later', async ()
   });
 });
 
-test('an unsent org note survives a personal write and a delete of your own record', async () => {
+test('an unsent org note survives a write to your own record, and goes out before a delete of it', async () => {
   for (const call of [
     (store) => store.write({ scope: SCOPE, key: 'a', value: 'mine', personal: true }),
+    // No flag: the server answers that a prefix or a remembered key kept it personal.
+    (store) => store.write({ scope: SCOPE, key: 'a', value: 'mine' }),
     (store) => store.delete({ scope: SCOPE, key: 'a', force: true }),
   ]) {
     const { store, recover } = make();
@@ -250,7 +252,11 @@ test('an unsent org note survives a personal write and a delete of your own reco
       recover();
       calls.length = 0;
       await call(store);
-      assert.ok(calls.some((c) => c.body?.value === 'theirs' && c.body.org === 'acme'));
+      const sent = calls.findIndex((c) => c.body?.value === 'theirs' && c.body.org === 'acme');
+      assert.ok(sent >= 0, 'the org note was sent');
+      // Sent after the delete, it could bring back the record the delete removed.
+      const removed = calls.findIndex((c) => c.method === 'DELETE');
+      assert.ok(removed === -1 || sent < removed, 'the org note went out after the delete');
     });
   }
 });

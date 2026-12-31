@@ -254,6 +254,10 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
     try {
       summary = await flush();
     } catch { /* a resync problem never fails the caller's own call */ }
+    return reportSync(res, summary);
+  }
+
+  function reportSync(res, summary) {
     return summary && (summary.synced || summary.conflicts)
       ? { ...res, cache: { ...summary, ...(summary.conflicts ? { conflictsDir } : {}) } }
       : res;
@@ -294,13 +298,22 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
   };
 
   async function removal(name, args) {
+    // An unsent note meant for another place is older than this call, so it goes
+    // first: replayed afterwards, it could bring back what this call removes.
+    const unsent = getQueued(args.scope, args.key);
+    let sent = null;
+    if (unsent && unsent.args.org !== args.org && now() >= openUntil) {
+      try {
+        sent = await exclusive(runFlush);
+      } catch { /* a resync problem never fails the caller's own call */ }
+    }
     const { res, offline } = await viaRemote(() => remote[name](args));
     if (offline) return unreachable(res);
     if (!res.ok) return res;
     // Removing one record says nothing about an unsent note meant for another place.
     const queued = getQueued(args.scope, args.key);
     if (!queued || queued.args.org === args.org) settle(args.scope, args.key);
-    return withSync(res);
+    return sent ? reportSync(res, sent) : withSync(res);
   }
 
   async function enqueue(args) {
@@ -371,8 +384,10 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
       if (!offline) {
         if (res.ok) {
           // The remote has the newest word: an older queued copy of this note is
-          // moot, unless that one names an org and this one is personal.
-          if (!(args.personal && getQueued(args.scope, args.key)?.args.org)) dropQueued(args.scope, args.key);
+          // moot, when both were meant for the same place. `res.org` says where
+          // this one landed.
+          const named = getQueued(args.scope, args.key)?.args.org;
+          if (named ? named === (args.org ?? res.org) : !args.org) dropQueued(args.scope, args.key);
           try {
             const prev = cache.getEntry({ scope: args.scope, key: args.key });
             const next = { ...prev, scope: args.scope, key: args.key, updated: new Date().toISOString() };

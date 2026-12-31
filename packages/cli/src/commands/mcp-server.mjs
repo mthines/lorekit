@@ -319,11 +319,11 @@ const MEMORY_DISPATCH = {
   'memory.scopes': (store) => listScopes(store),
 };
 
-// The local store holds no org records, so acting there on a call that names an
-// `org` would remove the caller's own record instead.
+// A call that names an `org` must not fall back to the caller's own record: the
+// local store holds no org records, and an empty slug is sent as no org at all.
 function removal(store, op, args) {
-  if (args.org !== undefined && store.mode !== 'remote') {
-    return { ok: false, error: 'org_unsupported: `org` names a record on the server, and this is the local store' };
+  if (args.org != null && (!args.org || store.mode !== 'remote')) {
+    return { ok: false, error: 'org_unsupported: `org` needs the slug of an org on the server, and a remote store' };
   }
   return store[op](args);
 }
