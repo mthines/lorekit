@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.85.1](https://github.com/mthines/lorekit/compare/cli-v1.85.0...cli-v1.85.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **db:** check the caller in database functions and scoped writes ([#806](https://github.com/mthines/lorekit/issues/806)) ([018ee6c](https://github.com/mthines/lorekit/commit/018ee6ca1b3d8f0cc75a97cd827e738b975af06f))
+
 ## [1.85.0](https://github.com/mthines/lorekit/compare/cli-v1.84.1...cli-v1.85.0) (2026-12-31)
 
 
