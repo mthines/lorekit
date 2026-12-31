@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.86.0](https://github.com/mthines/lorekit/compare/cli-v1.85.2...cli-v1.86.0) (2026-12-31)
+
+
+### Features
+
+* keep listed keys personal in a shared scope ([#808](https://github.com/mthines/lorekit/issues/808)) ([295caa2](https://github.com/mthines/lorekit/commit/295caa2f2eaf9b9492a23c1eb26e0711b0c06aab))
+
 ## [1.85.2](https://github.com/mthines/lorekit/compare/cli-v1.85.1...cli-v1.85.2) (2026-12-31)
 
 
