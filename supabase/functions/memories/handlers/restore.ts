@@ -64,7 +64,8 @@ export async function handleRestore(
     } catch (e) {
       return badRequest((e as Error).message, undefined, cors);
     }
-    span.setAttributes({ 'lorekit.scope': scope, 'lorekit.key': key });
+    const org = validated.data.org;
+    span.setAttributes({ 'lorekit.scope': scope, 'lorekit.key': key, ...(org ? { 'lorekit.org': org } : {}) });
     const denied = firstDeniedScope(auth, [scope]);
     if (denied !== null) {
       span.setAttributes({ 'authz.result': 'denied', 'authz.reason': 'key_scope_denied' });
@@ -85,12 +86,16 @@ export async function handleRestore(
         p_key_org_access: keyRestriction(auth)?.orgAccess ?? 'all',
         p_key_org_ids: keyRestriction(auth)?.orgIds ?? [],
         // 00140: sent only when named, so a plain restore is the call it was before.
-        ...(validated.data.org ? { p_org_slug: validated.data.org } : {}),
+        ...(org ? { p_org_slug: org } : {}),
       })
       .single();
     if (error) {
       const mapped = translateDbError(error);
       if (mapped) return mapped.toResponse(cors);
+      // A slug the RPC cannot resolve, answered as `remove.ts` answers it.
+      if (typeof error.message === 'string' && error.message.includes('unknown_org')) {
+        return notFound('Organization', cors);
+      }
       span.error(`DB: ${error.message}`);
       throw error;
     }
@@ -104,7 +109,7 @@ export async function handleRestore(
     }
     await recordAudit(
       db,
-      { action: 'memory.restore', resourceType: 'memory', target: key, metadata: { scope, key } },
+      { action: 'memory.restore', resourceType: 'memory', target: key, metadata: { scope, key, ...(org ? { org } : {}) } },
       auditUserId(auth),
       span,
     );

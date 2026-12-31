@@ -13880,6 +13880,28 @@ begin
   assert (select value from memories where key = 'note' and org_id = v_org and archived_at is null) = 'org copy',
     '140: delete without org reached the org record beside a personal one';
 
+  -- A prefix key without org keeps every org's record, not only the binding org's.
+  insert into orgs (id, slug, name, created_by) values ('00000000-0000-0000-0000-000000014004', 'org-140b', 'b', v_owner);
+  insert into org_members (org_id, user_id, role) values ('00000000-0000-0000-0000-000000014004', v_owner, 'owner')
+    on conflict do nothing;
+  perform memory_write(v_owner, v_scope, 'user::two-orgs', 'theirs', p_org_slug => 'org-140b');
+  perform memory_write(v_owner, v_scope, 'user::two-orgs', 'mine');
+  select * into r from memory_delete(v_owner, null, v_scope, 'user::two-orgs', true);
+  assert r.deleted, '140: hard delete must reach the personal row';
+  assert (select value from memories where key = 'user::two-orgs') = 'theirs',
+    '140: hard delete without org reached another org';
+
+  -- Two archived copies of one org key: restore brings back the newest.
+  perform memory_write(v_owner, v_scope, 'twice', 'old', p_org_slug => 'org-140');
+  perform memory_delete(v_owner, 'org-140', v_scope, 'twice', false);
+  update memories set archived_at = now() - interval '1 day' where key = 'twice';
+  perform memory_write(v_owner, v_scope, 'twice', 'new', p_org_slug => 'org-140');
+  perform memory_delete(v_owner, 'org-140', v_scope, 'twice', false);
+  select * into r from restore_memory(v_owner, v_scope, 'twice', p_org_slug => 'org-140');
+  assert r.restored, '140: restore with org failed on a key archived twice';
+  assert (select value from memories where key = 'twice' and archived_at is null) = 'new',
+    '140: restore with org brought back an older copy';
+
   -- A narrower binding of the same org does not cancel a wider one's prefixes.
   insert into org_scope_bindings (org_id, scope, created_by, personal_prefixes)
     values (v_org, 'repo::w140/*', v_owner, array['user::']), (v_org, 'repo::w140/x', v_owner, '{}');

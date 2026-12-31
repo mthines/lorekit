@@ -533,7 +533,15 @@ export const MCP_TOOLS = [
     auth: 'token-or-jwt',
     // Same route as `memory.delete`, distinguished by the ABSENCE of `?force=true`.
     surfaces: { mcp: true, cli: 'archive', rest: 'DELETE /', handler: 'toolArchive' },
-    inputSchema: { type: 'object', required: ['scope', 'key'], properties: { scope, key } },
+    inputSchema: {
+      type: 'object',
+      required: ['scope', 'key'],
+      properties: {
+        scope,
+        key,
+        org: { type: 'string', description: 'Org slug whose record to archive. Omit for your own record.' },
+      },
+    },
     returns: '`{ "archived": true }` if found and archived, `{ "archived": false }` if already archived or not found.',
   },
   {

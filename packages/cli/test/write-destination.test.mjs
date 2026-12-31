@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { write } from '../src/commands/write.mjs';
+import { del } from '../src/commands/remove.mjs';
 import { createRemoteStore } from '../src/store/remote.mjs';
 import { setWriters } from '../src/shared/util.mjs';
 import { withRemote } from './helpers.mjs';
@@ -73,6 +74,22 @@ test('remote archive and restore forward the org they name', async () => {
   assert.equal(new URLSearchParams(seen[0].path.split('?')[1]).get('org'), 'acme');
   assert.deepEqual(seen[1].body, { scope: 'global', key: 'k', org: 'acme' });
   assert.equal(new URLSearchParams(seen[2].path.split('?')[1]).has('org'), false);
+});
+
+test('lorekit delete --org removes that org record, and refuses the local store', async () => {
+  const restore = setWriters({ out: () => {}, err: () => {} });
+  try {
+    const flags = { _: ['delete', 'project::p::k'], org: 'acme', force: true, dir: tmp() };
+    const { result, calls } = await withRemote(
+      () => del({ ...flags, remote: true, endpoint: 'https://ref.supabase.co/functions/v1/mcp', token: 'lk_rw_test' }),
+      { respond: () => ({ status: 200, body: {} }) },
+    );
+    assert.equal(result, 0);
+    assert.equal(new URL(calls.find((c) => c.method === 'DELETE').url).searchParams.get('org'), 'acme');
+    assert.equal(await del({ ...flags, local: true }), 1);
+  } finally {
+    restore();
+  }
 });
 
 test('a migrated local lesson is sent as personal, also to a server that ignores it', async () => {

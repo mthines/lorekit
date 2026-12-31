@@ -104,15 +104,16 @@ is routed to the org automatically:
 - Every write answers with `org`: where the record landed, `null` for personal.
 
 **Keeping some records personal.** A binding can list up to 20 prefixes, each a
-**personal key prefix** such as `user::`. A write without `org` whose key starts with one
-stays in the writer's personal lore. So do `expected_version` checks, edits,
-archive, delete and restore without `org` on such a key: they act on your
-personal record and never on the org's record with the same key. Pass `org` to
-reach that one (`memory.restore` takes `org` too, and the dashboard passes it).
-A record you saved with `personal: true` is remembered as personal: the same
-holds for it without passing the flag again, until you delete it. A token limited to selected orgs is refused on these keys,
-because it may not write personal memories. Records already in the org stay
-where they are.
+**personal key prefix** such as `user::`. A write without `org` whose key
+starts with one stays in the writer's personal lore. So do `expected_version`
+checks, edits, archive, delete and restore without `org` on such a key: they
+act on your personal record and, for members of that org, never on any org's
+record with the same key. Pass `org` to reach that one (`memory.restore` takes
+`org` too, and the dashboard passes it). A record you saved with `personal:
+true` is remembered as personal: the same holds for it without passing the flag
+again, until you delete it. A token limited to selected orgs is refused on
+these keys, because it may not write personal memories. Records already in the
+org stay where they are.
 
 Binding is server-side truth (an `org_scope_bindings` row), not the advisory
 `.lorekit/config.json`. Authorization to *create* a binding requires an

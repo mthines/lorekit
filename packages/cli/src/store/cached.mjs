@@ -291,7 +291,9 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
     const { res, offline } = await viaRemote(() => remote[name](args));
     if (offline) return unreachable(res);
     if (!res.ok) return res;
-    settle(args.scope, args.key);
+    // Removing an org's record says nothing about an unsent note meant for elsewhere.
+    const queued = args.org ? getQueued(args.scope, args.key) : null;
+    if (!queued || queued.args.org === args.org) settle(args.scope, args.key);
     return withSync(res);
   }
 

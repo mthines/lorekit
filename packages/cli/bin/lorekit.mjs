@@ -871,6 +871,7 @@ not-found rather than a silent success.
 
 ${c.bold('Options')}
       --scope <scope>     Name the scope explicitly
+      --org <slug>        Act on that org's record (remote only)
       --key <key>         Name the key explicitly — for a key containing \`::\`
       --remote / --local  Force a store instead of the usual precedence
       --json              Machine-readable result
@@ -893,6 +894,7 @@ on an org record needs admin or owner), narrowed by the token's scope list. A
 ${c.bold('Options')}
       --force             Hard-delete instead of archiving. Unrecoverable
       --scope <scope>     Name the scope explicitly
+      --org <slug>        Act on that org's record (remote only)
       --key <key>         Name the key explicitly — for a key containing \`::\`
       --remote / --local  Force a store instead of the usual precedence
       --json              Machine-readable result
@@ -913,6 +915,7 @@ nothing changed.
 
 ${c.bold('Options')}
       --scope <scope>     Name the scope explicitly
+      --org <slug>        Act on that org's record (remote only)
       --key <key>         Name the key explicitly — for a key containing \`::\`
       --remote / --local  Force a store instead of the usual precedence
       --json              Machine-readable result

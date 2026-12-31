@@ -6,7 +6,7 @@
  */
 import { assertEquals, assertRejects } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { ExportBatch, Span } from '../_shared/telemetry/otel.ts';
-import { toolWrite } from './tools.ts';
+import { toolArchive, toolWrite } from './tools.ts';
 
 const USER = '22222222-2222-4222-8222-222222222222';
 
@@ -64,4 +64,17 @@ Deno.test('a non-member routed to personal is told personal', async () => {
 
 Deno.test('personal together with org is refused before the write', async () => {
   await assertRejects(() => write({ personal: true, org: 'acme' }, {}), Error, 'two different places');
+});
+
+Deno.test('memory.archive with org names the org record to the RPC', async () => {
+  const calls: Record<string, unknown>[] = [];
+  // deno-lint-ignore no-explicit-any
+  const db: any = {
+    rpc: (_name: string, args: Record<string, unknown>) => {
+      calls.push(args);
+      return { single: () => Promise.resolve({ data: { deleted: false, archived: false, existed: false }, error: null }) };
+    },
+  };
+  await toolArchive(db, { scope: 'project::p', key: 'user::k', org: 'acme' }, USER, newSpan());
+  assertEquals(calls[0].p_org_slug, 'acme');
 });

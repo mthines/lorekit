@@ -209,6 +209,19 @@ test('a note created offline is replayed as a create (expected_version 0)', asyn
   });
 });
 
+test('removing an org record still syncs the unsent note queued under the same key', async () => {
+  const { store, recover } = make();
+  let down = true;
+  await withHosted(() => (down ? 'down' : { body: { version: 1 } }), async (calls) => {
+    await store.write({ scope: SCOPE, key: 'user::a', value: 'mine' });
+    down = false;
+    recover();
+    calls.length = 0;
+    await store.archive({ scope: SCOPE, key: 'user::a', org: 'acme' });
+    assert.equal(calls.find((c) => c.method === 'POST')?.body.value, 'mine');
+  });
+});
+
 test('after repeated outages the remote is not asked again until the breaker closes', async () => {
   const dir = tmp();
   let clock = 1_000;

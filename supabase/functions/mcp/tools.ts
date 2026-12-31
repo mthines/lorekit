@@ -1011,17 +1011,17 @@ export async function toolArchive(
   // SECURITY DEFINER place (00046).
   keyScoping?: KeyRestriction,
 ) {
-  const { scope: rawScope, key } = params;
+  const { scope: rawScope, key, org } = params;
   if (!rawScope || !key) throw new UserInputError('scope and key are required');
   const scope = validateScope(rawScope);
 
-  span.setAttributes({ 'lorekit.scope': scope, 'lorekit.key': key });
+  span.setAttributes({ 'lorekit.scope': scope, 'lorekit.key': key, ...(org ? { 'lorekit.org': org } : {}) });
 
   const tracedDb = createTracedClient(db, span);
   const { data, error } = await tracedDb
     .rpc('memory_delete', {
       p_user_id: userId,
-      p_org_slug: null,
+      p_org_slug: org ?? null,
       p_scope: scope,
       p_key: key,
       p_force: false,
@@ -1039,7 +1039,7 @@ export async function toolArchive(
   if (row.archived) {
     await recordAuditDeferred(
       db,
-      { action: 'memory.archive', resourceType: 'memory', target: key, metadata: { scope, key } },
+      { action: 'memory.archive', resourceType: 'memory', target: key, metadata: { scope, key, ...(org ? { org } : {}) } },
       userId,
       span,
     );
@@ -1149,7 +1149,7 @@ export async function toolRestore(
   if (row.restored) {
     await recordAuditDeferred(
       db,
-      { action: 'memory.restore', resourceType: 'memory', target: key, metadata: { scope, key } },
+      { action: 'memory.restore', resourceType: 'memory', target: key, metadata: { scope, key, ...(org ? { org } : {}) } },
       userId,
       span,
     );

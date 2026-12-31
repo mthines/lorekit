@@ -552,7 +552,7 @@ directory or sits under it, on whole segments (`lib/**` covers `lib/a/b.ts`, not
 ## memory.archive
 
 Soft-archive a lesson. Archived entries are hidden from normal reads (`memory.read`, `memory.list`) but
-can be listed via `memory.list_archived` and fully restored via `memory.restore`. Requires a token with write permission (`lk_rw_*` or `lk_wo_*`).
+can be listed via `memory.list_archived` and fully restored via `memory.restore`. Requires a token with write permission (`lk_rw_*` or `lk_wo_*`). Pass `org` to archive that org's record.
 
 ```json
 {
@@ -572,7 +572,7 @@ can be listed via `memory.list_archived` and fully restored via `memory.restore`
 
 ## memory.restore
 
-Restore a soft-archived lesson back to active. Requires a token with write permission (`lk_rw_*` or `lk_wo_*`).
+Restore a soft-archived lesson back to active. Requires a token with write permission (`lk_rw_*` or `lk_wo_*`). Pass `org` to restore that org's record; if the key was archived more than once, the newest copy comes back.
 
 ```json
 {

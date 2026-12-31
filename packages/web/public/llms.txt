@@ -401,6 +401,7 @@ Soft-archive a lesson. Archived lessons are hidden from reads but can be restore
 |----------|----------|------|-------------|
 | `scope` | ✓ | string | Canonical scope string, e.g. `repo::mthines/lorekit`. |
 | `key` | ✓ | string | Lesson identifier, unique within the scope. Max 512 characters. |
+| `org` |  | string | Org slug whose record to archive. Omit for your own record. |
 
 Requires **write** permission.
 

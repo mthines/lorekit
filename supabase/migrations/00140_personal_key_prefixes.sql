@@ -18,8 +18,14 @@ alter table org_scope_bindings
 -- delete and restore without `org` keep meaning that record.
 alter table memories
   add column if not exists kept_personal boolean not null default false;
+-- LOCK WINDOW: not `CONCURRENTLY`, because a migration is one transaction. The
+-- `alter table` above holds ACCESS EXCLUSIVE on `memories` until commit, so reads
+-- and writes wait while this scans the table. The index starts empty (every row
+-- is false), and `lock_timeout` gives up rather than queue behind a long query.
 create index if not exists memories_kept_personal_idx
   on memories (user_id, scope, key) where kept_personal;
+comment on index memories_kept_personal_idx is
+  'Finds whether a user keeps a (scope, key) personal (00140).';
 
 -- The binding that routes a scope: an exact one beats any wildcard, and a
 -- longer wildcard beats a shorter one (00111's order, moved here so write,
@@ -641,7 +647,7 @@ declare
   v_count   integer;
   v_existed boolean;
   -- 00140: without `org`, a record the caller saved as personal names no org
-  -- record, and a prefix names none in the org whose binding lists it.
+  -- record. Neither does a prefix key, for a member of the org that lists it.
   v_mine_only boolean;
   v_shielded  uuid := lorekit_personal_prefix_org(p_scope, p_key);
   v_actor   uuid := case
@@ -672,7 +678,8 @@ declare
     and p_user_id is null
   );
 begin
-  v_mine_only := lorekit_has_kept_personal(v_actor, p_scope, p_key);
+  v_mine_only := lorekit_has_kept_personal(v_actor, p_scope, p_key)
+    or coalesce(v_shielded in (select lorekit_member_org_ids(v_actor)), false);
   -- The scope allowlist, before either branch. LK002 maps to a 403 on both
   -- surfaces, so no second mapping is needed here.
   if not lorekit_api_token_scope_allowed(p_key_scopes, p_scope) then
@@ -737,7 +744,7 @@ begin
         select 1 from memories m
          where m.scope = p_scope and m.key = p_key
            and ( m.user_id = v_actor
-                 or (not v_mine_only and m.org_id is distinct from v_shielded
+                 or (not v_mine_only
                      and m.org_id in (select lorekit_member_org_ids(v_actor))) )
       )
     end;
@@ -746,7 +753,7 @@ begin
       delete from memories m
        where m.scope = p_scope and m.key = p_key
          and ( v_service_tier
-               or ( (m.org_id is null or (not v_mine_only and m.org_id is distinct from v_shielded))
+               or ( (m.org_id is null or not v_mine_only)
                     and lorekit_api_token_org_allowed(p_key_org_access, p_key_org_ids, m.org_id)
                     and case when m.org_id is null then m.user_id = v_actor
                              else m.org_id in (select lorekit_member_org_ids(v_actor))
@@ -759,7 +766,7 @@ begin
          set archived_at = now()
        where m.scope = p_scope and m.key = p_key and m.archived_at is null
          and ( v_service_tier
-               or ( (m.org_id is null or (not v_mine_only and m.org_id is distinct from v_shielded))
+               or ( (m.org_id is null or not v_mine_only)
                     and lorekit_api_token_org_allowed(p_key_org_access, p_key_org_ids, m.org_id)
                     and case when m.org_id is null then m.user_id = v_actor
                              else m.org_id in (select lorekit_member_org_ids(v_actor))
@@ -793,7 +800,7 @@ declare
   v_existed boolean;
   v_org_id  uuid;
   -- 00140: without `org`, a record the caller saved as personal names no org
-  -- record, and a prefix names none in the org whose binding lists it.
+  -- record. Neither does a prefix key, for a member of the org that lists it.
   v_mine_only boolean;
   v_shielded  uuid := lorekit_personal_prefix_org(p_scope, p_key);
   v_actor   uuid := case
@@ -811,7 +818,8 @@ declare
     and p_user_id is null
   );
 begin
-  v_mine_only := lorekit_has_kept_personal(v_actor, p_scope, p_key);
+  v_mine_only := lorekit_has_kept_personal(v_actor, p_scope, p_key)
+    or coalesce(v_shielded in (select lorekit_member_org_ids(v_actor)), false);
   if not lorekit_api_token_scope_allowed(p_key_scopes, p_scope) then
     raise exception using errcode = 'LK002',
       message = format('key_scope_denied: scope=%s', p_scope);
@@ -834,8 +842,14 @@ begin
       select 1 from memories m
        where m.org_id = v_org_id and m.scope = p_scope and m.key = p_key and m.archived_at is not null
     );
+    -- One active row per org key, so only the newest archived copy comes back.
     update memories m set archived_at = null
-     where m.org_id = v_org_id and m.scope = p_scope and m.key = p_key and m.archived_at is not null;
+     where m.id = (
+       select a.id from memories a
+        where a.org_id = v_org_id and a.scope = p_scope and a.key = p_key and a.archived_at is not null
+        order by a.archived_at desc
+        limit 1
+     );
     get diagnostics v_count = row_count;
     return query select (v_count > 0), v_existed;
     return;
@@ -851,7 +865,7 @@ begin
       select 1 from memories m
        where m.scope = p_scope and m.key = p_key and m.archived_at is not null
          and ( m.user_id = v_actor
-               or (not v_mine_only and m.org_id is distinct from v_shielded
+               or (not v_mine_only
                    and m.org_id in (select lorekit_member_org_ids(v_actor))) )
     )
   end;
@@ -860,7 +874,7 @@ begin
      set archived_at = null
    where m.scope = p_scope and m.key = p_key and m.archived_at is not null
      and ( v_service_tier
-               or ( (m.org_id is null or (not v_mine_only and m.org_id is distinct from v_shielded))
+               or ( (m.org_id is null or not v_mine_only)
                     and lorekit_api_token_org_allowed(p_key_org_access, p_key_org_ids, m.org_id)
                     and case when m.org_id is null then m.user_id = v_actor
                              else m.org_id in (select lorekit_member_org_ids(v_actor))
