@@ -30835,8 +30835,9 @@ on conflict (version) do nothing;
 -- until 00:00. The per-user 120/min also sat BELOW the per-token 240/min, so on
 -- MCP a token could never reach its own limit.
 --
---   requests_per_minute        120 ->    600   above the one measured CLI bulk
---                                              run (475/min); two tokens at full speed
+--   requests_per_minute        120 ->    600   two tokens at full speed; above the
+--                                              one measured CLI bulk run (475/min),
+--                                              though one token still stops at 300
 --   token_requests_per_minute  240 ->    300   one token takes at most half an
 --                                              account's minute
 --   token_requests_per_day   5,000 -> 10,000   about 3x the largest day of any

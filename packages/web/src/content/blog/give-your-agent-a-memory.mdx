@@ -165,7 +165,7 @@ Then you pick what's shared, by scope. An admin binds a scope — say `repo::myt
 
 The same lore reaches CI. Drop a read-only `lk_ro_` token into your GitHub Actions secrets, make one `memory.list` call, and the AI step in your pipeline opens with the context your laptop has.
 
-The token prefix tells you what a key can do before you paste it anywhere: `lk_rw_` read and write, `lk_ro_` read only, `lk_wo_` write only. Free up to 5,000 stored memories, at 600 requests per minute.
+The token prefix tells you what a key can do before you paste it anywhere: `lk_rw_` read and write, `lk_ro_` read only, `lk_wo_` write only. Free up to 5,000 stored memories, at 600 requests per minute per account (300 per API token).
 
 Honest boundary while you're deciding: there's no semantic search here, and nothing is learning or fine-tuning. Matching is lexical — recurrence, recency, and word overlap. A genuine paraphrase can miss. What you get is a scoped note your agent leaves for its future self, read at the start and written on failure. That's a smaller claim than most memory pitches make, and it's the one that actually holds.
 

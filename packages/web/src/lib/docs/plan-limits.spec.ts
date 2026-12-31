@@ -34,6 +34,7 @@ function planLimits() {
 
 const { accountMinute, tokenMinute, tokenDay } = planLimits();
 const n = (value: number) => value.toLocaleString('en-US');
+const perAccountAndToken = `per account (${n(tokenMinute)} per API token)`;
 
 const statements: Record<string, string[]> = {
   'packages/web/src/content/docs/limits.mdx': [
@@ -48,9 +49,9 @@ const statements: Record<string, string[]> = {
     `| Requests per day per API token | ${n(tokenDay)} |`,
   ],
   'packages/web/src/content/docs/remote.mdx': [`${n(tokenMinute)} requests a minute and ${n(tokenDay)} a day`],
-  'packages/web/src/components/landing/WhereLoreLives.tsx': [`${n(accountMinute)} requests a minute`],
-  'README.md': [`${n(accountMinute)} requests a minute`],
-  'packages/web/src/content/blog/give-your-agent-a-memory.mdx': [`${n(accountMinute)} requests per minute`],
+  'packages/web/src/components/landing/WhereLoreLives.tsx': [`${n(accountMinute)} requests a minute ${perAccountAndToken}`],
+  'README.md': [`${n(accountMinute)} requests a minute ${perAccountAndToken}`],
+  'packages/web/src/content/blog/give-your-agent-a-memory.mdx': [`${n(accountMinute)} requests per minute ${perAccountAndToken}`],
 };
 
 describe('public docs state the real request limits', () => {

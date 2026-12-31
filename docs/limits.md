@@ -138,7 +138,8 @@ what it isolates and what it does not — is in
 ## Rate limiting
 
 Each user is limited to **600 requests per minute** by default, across every
-MCP method (not just writes — read-heavy sieges are throttled too).
+MCP method (not just writes — read-heavy sieges are throttled too). One API token
+stops at 300 of them ([per-token limits](#per-token-limits)).
 
 Rate limiting is a **Postgres-backed fixed-window counter**
 (`lorekit_check_rate_limit()` RPC) — not in-memory — because edge function
@@ -220,8 +221,9 @@ days of 24–30 December, and each of that client's users got 429s until 00:00. 
 old per-user 120/min also sat below the old per-token 240/min, so on MCP a token could
 never reach its own limit. 00137 raises the free defaults:
 
-- **600 a minute per user** (was 120): above the one measured CLI bulk run
-  (475/min), and two tokens at full speed.
+- **600 a minute per user** (was 120): two tokens at full speed. The account
+  ceiling is above the one measured CLI bulk run (475/min), but a single token
+  still stops at 300/min.
 - **300 a minute per token** (was 240): a runaway-loop guard, and one token takes
   at most half of its account's minute.
 - **10,000 a day per token** (was 5,000): about 3× the largest day of any account

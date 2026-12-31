@@ -88,7 +88,7 @@ Three concrete limits make this a hard rule rather than a style preference:
 
 - **64 KiB** per value (`MAX_VALUE_BYTES`) — a 400 above it.
 - **5 000** active memories per user by default, enforced by a DB trigger.
-- **600 requests/min** per user, plus a per-token budget.
+- **600 requests/min** per user and 300 per API token, plus a daily budget per token.
 
 And one mechanism that matters more than any of the three limits above for
 keeping state records out of the way: the SessionStart digest is built by
