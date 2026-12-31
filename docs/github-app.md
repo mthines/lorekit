@@ -12,7 +12,7 @@ steps per repository.
 ### Current per-repo flow (manual)
 
 ```
-User → Dashboard → generate 32-byte secret → webhook_secrets table
+Operator → generate 32-byte secret → webhook_secrets table (SQL)
                                            → paste into GitHub webhook settings
 ```
 

@@ -13717,6 +13717,42 @@ begin
 end;
 $$;
 
+-- ── 139. a signed-in user cannot register or repoint a webhook secret (00139) ─
+-- Supabase grants these table privileges by default; the bare cluster does not.
+grant select, insert, update on webhook_secrets to authenticated;
+do $$
+declare
+  v_user constant uuid := '00000000-0000-0000-0000-000000013900';
+  v_id uuid;
+  v_blocked boolean := false;
+  v_updated int;
+  v_seen int;
+begin
+  insert into auth.users (id) values (v_user);
+  -- The operator (and the service role) can still register one.
+  insert into webhook_secrets (user_id, secret, repo)
+    values (v_user, repeat('a', 64), 'owner/mine') returning id into v_id;
+
+  set local role authenticated;
+  perform set_config('request.jwt.claims',
+    jsonb_build_object('sub', v_user, 'role', 'authenticated')::text, true);
+
+  begin
+    insert into webhook_secrets (user_id, secret, repo) values (v_user, repeat('b', 64), 'someone/else');
+  exception when insufficient_privilege then
+    v_blocked := true;
+  end;
+  update webhook_secrets set repo = 'another/repo' where id = v_id;
+  get diagnostics v_updated = row_count;
+  select count(*) into v_seen from webhook_secrets where id = v_id;
+
+  reset role;
+  assert v_blocked, 'a signed-in user registered a webhook secret for a repo';
+  assert v_updated = 0, 'a signed-in user repointed a webhook secret to another repo';
+  assert v_seen = 1, 'the owner can no longer read their own webhook secret';
+end;
+$$;
+
 rollback;
 
 \echo 'migrations.test.sql: all assertions passed'

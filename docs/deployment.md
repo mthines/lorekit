@@ -986,16 +986,23 @@ Also add your domain to Supabase → Auth → URL Configuration:
 
 ## 7. Set up the GitHub webhook (optional)
 
-For LoreKit to learn from PR review comments. Webhook secrets are
-**per-repository**:
+For LoreKit to learn from PR review comments. Install the GitHub App
+([github-app.md](github-app.md)), or add a secret per repository by hand:
 
-1. Web dashboard → Lore Explorer → **Set up the GitHub webhook** → add the repo
-   (`owner/repo`) under **Webhook secrets** and copy the generated secret
-2. Repo → Settings → Webhooks → Add webhook
-3. Payload URL: `https://pqokxlhvnosogizsjztg.supabase.co/functions/v1/mcp/webhooks/github`
-4. Content type: `application/json`
-5. Secret: the value you copied in step 1
-6. Events: **Pull request review comments** + **Pull request reviews**
+1. Generate a secret: `openssl rand -hex 32`
+2. Register it in the Supabase SQL editor. Write the repo in lowercase. Only the operator can
+   do this, because a row is trusted for whatever repo it names:
+
+   ```sql
+   insert into webhook_secrets (user_id, repo, secret)
+   values ('<user id from Authentication → Users>', 'owner/repo', '<secret>');
+   ```
+
+3. Repo → Settings → Webhooks → Add webhook
+4. Payload URL: `https://pqokxlhvnosogizsjztg.supabase.co/functions/v1/mcp/webhooks/github`
+5. Content type: `application/json`
+6. Secret: the value from step 1
+7. Events: **Pull request review comments** + **Pull request reviews**
 
 ---
 
