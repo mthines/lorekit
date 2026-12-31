@@ -132,6 +132,11 @@ describe('keyScopeDeniedMessage / KeyScopeDeniedError', () => {
     expect(keyScopeDeniedMessage('repo::other/b')).toContain('"repo::other/b"');
   });
 
+  it('names the branch pattern a refused `repo::` grooming run needs', () => {
+    expect(keyScopeDeniedMessage('repo::o/r')).toContain('"branch::o/r::*"');
+    expect(keyScopeDeniedMessage('project::x')).not.toContain('branch::');
+  });
+
   it('does not tell a refused `global` grooming run to widen the list', () => {
     const message = keyScopeDeniedMessage('global');
     expect(message).toContain('needs a key with no scope list');

@@ -231,6 +231,9 @@ export function narrowByKeyScope<T extends { scope: string }>(
  *
  * `global` words it differently: listing `global` lets a key use the scope but
  * not groom it (`groomScopeAllowedByKey`), so "widen it" would be a dead end.
+ *
+ * A `repo::` refusal also names the branch pattern a grooming rule needs, since a key that lists
+ * the repo alone can read and write it and is still refused.
  */
 export function keyScopeDeniedMessage(scope: string): string {
   if (scope === 'global') {
@@ -240,9 +243,13 @@ export function keyScopeDeniedMessage(scope: string): string {
       + 'with no scope list.'
     );
   }
-  return (
+  const message =
     `This token is not allowed to use the scope "${scope}". `
-    + 'It is restricted to specific scopes — widen it in the dashboard under Settings → API keys.'
+    + 'It is restricted to specific scopes — widen it in the dashboard under Settings → API keys.';
+  if (!scope.startsWith('repo::')) return message;
+  return (
+    `${message} A grooming rule on a repo also reaches its branch records, so it needs `
+    + `"branch::${scope.slice(6)}::*" in the list as well.`
   );
 }
 

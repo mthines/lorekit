@@ -322,6 +322,7 @@ Deno.test('toolGroomRun: a key listing the repo but not its branches throws and 
       db as never, { scope: ALLOWED_SCOPE }, USER_ID, new FakeSpan() as never, REPO_ONLY,
     ),
     KeyScopeDeniedError,
+    'branch::mthines/a::*',
   );
   assert(!calls.includes('lorekit_groom_run'), 'lorekit_groom_run must never be called on denial');
 });
