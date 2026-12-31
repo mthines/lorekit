@@ -957,7 +957,7 @@ disjoint selections of `lorekit.cli.invocations`:
 | `failure` | `unknown`, or absent | all but `show`, `lint`, `doctor`, `obligations`, whose non-zero exit usually reports a result |
 
 `usage`, `validation`, `not_found` and `conflict` failures never count. CLIs
-before 1.80 send no `error.type`, so the rule misses a real fault in one of those
+before 1.79.3 send no `error.type`, so the rule misses a real fault in one of those
 four commands on such a version. Dash0 does not anchor `=~` / `!~` matchers, so
 each pattern in the rule carries `^(…)$`; without it `|unknown` matches every
 value.
