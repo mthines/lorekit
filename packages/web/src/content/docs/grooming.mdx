@@ -255,6 +255,10 @@ scope always matches itself, and a `repo::owner/repo` policy additionally covers
 every `branch::owner/repo::…` under it, so a repo rule does not need a branch
 rule beside it.
 
+Because a `global` rule reaches every scope, an API token with a scope list
+cannot preview, run, save, change or delete one, even when the list names
+`global`. Use a token with no scope list.
+
 **The name is optional in the dashboard.** Leave the field blank and the policy
 is named after what it does — `chosen ≤ 0× in all scopes`,
 `created >90d ago · unopened >90d in repo::acme/app` — which is exactly the text
