@@ -11,7 +11,7 @@ stages:
     approval:
       wait_for: []
     rollback:
-      # 00137 only. Replace this witness before testing another migration's plan.
+      # 00138 and 00139 only. Replace this witness before testing another migration's plan.
       test: node supabase/tests/run-migrations-section.mjs rollback
 checks:
   - name: production-receipt
