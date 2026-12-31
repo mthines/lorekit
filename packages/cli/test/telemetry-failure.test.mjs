@@ -200,18 +200,20 @@ test('AC6 success spans are unchanged: status OK, no message, no error.* or http
 });
 
 /** The real `show` against an empty offline store and a faked remote answer. */
-async function showSpan(refs, apiResponse) {
+async function showSpan(refs, apiResponse, env = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'lk-show-miss-'));
-  const prev = process.env.LOREKIT_HOME;
-  process.env.LOREKIT_HOME = home;
+  const prev = { ...process.env };
+  Object.assign(process.env, { LOREKIT_HOME: home, ...env });
   const restore = noisy();
   try {
     const args = { _: ['show', ...refs], dir: home, endpoint: 'https://api.example.test', token: 'lk_rw_test' };
     return await spanFor('show', () => show(args), apiResponse);
   } finally {
     restore();
-    if (prev === undefined) delete process.env.LOREKIT_HOME;
-    else process.env.LOREKIT_HOME = prev;
+    for (const key of ['LOREKIT_HOME', ...Object.keys(env)]) {
+      if (prev[key] === undefined) delete process.env[key];
+      else process.env[key] = prev[key];
+    }
     fs.rmSync(home, { recursive: true, force: true });
   }
 }
@@ -227,6 +229,10 @@ test('show miss, one ref: not_found when every store looked, the read\'s own typ
 
   const broken = await showSpan(['global::absent'], answer({ error: 'boom' }, 500));
   assert.equal(broken.attrs['error.type'], 'server');
+
+  // Both stores denied: nobody looked, so nothing was "not found".
+  const unread = await showSpan(['global::absent'], answer({ entries: [] }), { LOREKIT_DENY: 'local,remote' });
+  assert.equal(unread.attrs['error.type'], 'unknown');
 });
 
 test('show miss, many refs: not_found only when no ref went unread', async () => {
