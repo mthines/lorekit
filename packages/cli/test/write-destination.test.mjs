@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { write } from '../src/commands/write.mjs';
+import { createRemoteStore } from '../src/store/remote.mjs';
 import { setWriters } from '../src/shared/util.mjs';
 import { withRemote } from './helpers.mjs';
 
@@ -60,4 +61,25 @@ test('--personal against a server that ignores it exits 1', async () => {
   const r = await run({ personal: true }, {});
   assert.equal(r.code, 1);
   assert.match(r.output, /does not support --personal/);
+});
+
+test('remote archive and restore forward the org they name', async () => {
+  const store = createRemoteStore({ endpoint: 'https://example.test/functions/v1/mcp', token: 'lk_rw_x' });
+  const seen = [];
+  store._rest = async (p, opts) => { seen.push({ path: p, ...opts }); return { ok: true, data: {} }; };
+  await store.archive({ scope: 'global', key: 'k', org: 'acme' });
+  await store.restore({ scope: 'global', key: 'k', org: 'acme' });
+  await store.archive({ scope: 'global', key: 'k' });
+  assert.equal(new URLSearchParams(seen[0].path.split('?')[1]).get('org'), 'acme');
+  assert.deepEqual(seen[1].body, { scope: 'global', key: 'k', org: 'acme' });
+  assert.equal(new URLSearchParams(seen[2].path.split('?')[1]).has('org'), false);
+});
+
+test('a migrated local lesson is sent as personal, also to a server that ignores it', async () => {
+  const store = createRemoteStore({ endpoint: 'https://example.test/functions/v1/mcp', token: 'lk_rw_x' });
+  const seen = [];
+  store._rest = async (p, opts) => { seen.push(opts.body); return { ok: true, data: { version: 1 } }; };
+  const r = await store.putEntry({ scope: 'global', key: 'k', value: 'v', tags: [] });
+  assert.equal(seen[0].personal, true);
+  assert.equal(r.ok, true);
 });

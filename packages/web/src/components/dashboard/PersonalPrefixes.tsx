@@ -33,7 +33,12 @@ export function PersonalPrefixes({ scope, prefixes, onSave }: PersonalPrefixesPr
     saving.current = true;
     setPending(true);
     setError('');
-    const failure = await onSave(next);
+    let failure: string | null;
+    try {
+      failure = await onSave(next);
+    } catch {
+      failure = 'Could not save. Try again.';
+    }
     saving.current = false;
     setPending(false);
     if (failure) setError(failure);

@@ -188,6 +188,7 @@ export type Database = {
           expires_at: string | null
           fts: unknown
           id: string
+          kept_personal: boolean
           key: string
           org_id: string | null
           origin_branch: string | null
@@ -214,6 +215,7 @@ export type Database = {
           expires_at?: string | null
           fts?: unknown
           id?: string
+          kept_personal?: boolean
           key: string
           org_id?: string | null
           origin_branch?: string | null
@@ -240,6 +242,7 @@ export type Database = {
           expires_at?: string | null
           fts?: unknown
           id?: string
+          kept_personal?: boolean
           key?: string
           org_id?: string | null
           origin_branch?: string | null

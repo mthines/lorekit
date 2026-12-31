@@ -210,14 +210,18 @@ export async function handleCreate(
     span.error('memory_write returned no id');
     throw new Error('memory_write returned no id');
   }
-  span.setAttributes({ 'lorekit.memory_id': row.id, 'lorekit.write.inserted': row.inserted !== false });
+  span.setAttributes({
+    'lorekit.memory_id': row.id, 'lorekit.write.inserted': row.inserted !== false,
+    'lorekit.write.org_routed': !!row.org_routed,
+  });
   // Where the record landed (00140): the org it was saved under, or null for
   // personal. The extra read happens only for an org write.
-  let savedOrg: { id: string; slug: string; name: string } | null = null;
+  let savedOrg: { id?: string; slug: string; name?: string } | null = null;
   const orgSlug = row.org_routed ? (body.org ?? row.binding_org_slug) : null;
   if (orgSlug) {
     const { data: orgRow } = await tracedDb.from('orgs').select('id, slug, name').eq('slug', orgSlug).maybeSingle();
-    savedOrg = orgRow as typeof savedOrg;
+    // A failed lookup must not turn an org write into a "personal" answer.
+    savedOrg = (orgRow as typeof savedOrg) ?? { slug: orgSlug };
   }
   const entry = {
     org: savedOrg,

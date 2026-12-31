@@ -108,7 +108,9 @@ is routed to the org automatically:
 stays in the writer's personal lore. So do `expected_version` checks, edits,
 archive, delete and restore without `org` on such a key: they act on your
 personal record and never on the org's record with the same key. Pass `org` to
-reach that one. A token limited to selected orgs is refused on these keys,
+reach that one (`memory.restore` takes `org` too, and the dashboard passes it).
+A record you saved with `personal: true` is remembered as personal: the same
+holds for it without passing the flag again, until you delete it. A token limited to selected orgs is refused on these keys,
 because it may not write personal memories. Records already in the org stay
 where they are.
 

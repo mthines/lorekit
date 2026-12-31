@@ -2951,7 +2951,7 @@ declare
     -- same reason 00069 did it to `memory_delete` below: name the CURRENT
     -- signature, or `has_function_privilege` ERRORS on a function that no longer
     -- exists and aborts the whole run.
-    'restore_memory(uuid, text, text, text[], text, uuid[])',
+    'restore_memory(uuid, text, text, text[], text, uuid[], text)',
     'purge_archived_memories(uuid, integer)',
     'purge_expired_memories(uuid)',
     -- 00069 appended the calling key's restriction (p_key_scopes, p_key_org_access,
@@ -13852,6 +13852,39 @@ begin
   -- Only an org row left: without org there is nothing to act on.
   select * into r from memory_delete(v_owner, null, v_scope, 'user::before', false);
   assert not r.archived and not r.existed, '140: an excepted key named an org row';
+
+  -- `org` names the org record for restore too.
+  perform memory_delete(v_owner, 'org-140', v_scope, 'user::b', false);
+  select * into r from restore_memory(v_owner, v_scope, 'user::b', p_org_slug => 'org-140');
+  assert r.restored, '140: restore with org must reach the org row';
+  v_failed := false;
+  begin
+    perform restore_memory(v_owner, v_scope, 'user::b', p_org_slug => 'org-140', p_key_org_access => 'personal');
+  exception when sqlstate 'LK002' then v_failed := true;
+  end;
+  assert v_failed, '140: a personal key restored an org row';
+
+  -- A record written as personal stays personal for later calls that say nothing.
+  perform memory_write(v_owner, v_scope, 'note', 'org copy', p_org_slug => 'org-140');
+  perform memory_write(v_owner, v_scope, 'note', 'private', p_personal => true);
+  select * into r from memory_write(v_owner, v_scope, 'note', 'private, again');
+  assert not r.org_routed, '140: a later write sent a personal record to the org';
+  perform memory_write(v_owner, v_scope, 'note', 'private, edited', p_edit => true);
+  assert (select value from memories where key = 'note' and org_id = v_org) = 'org copy',
+    '140: private text reached the org record';
+  select * into r from memory_delete(v_owner, null, v_scope, 'note', false);
+  assert r.archived, '140: archive must reach the record written as personal';
+  select * into r from memory_write(v_owner, v_scope, 'note', 'private, back');
+  assert not r.org_routed, '140: an archived personal record must still keep the key personal';
+  perform memory_delete(v_owner, null, v_scope, 'note', true);
+  assert (select value from memories where key = 'note' and org_id = v_org and archived_at is null) = 'org copy',
+    '140: delete without org reached the org record beside a personal one';
+
+  -- A narrower binding of the same org does not cancel a wider one's prefixes.
+  insert into org_scope_bindings (org_id, scope, created_by, personal_prefixes)
+    values (v_org, 'repo::w140/*', v_owner, array['user::']), (v_org, 'repo::w140/x', v_owner, '{}');
+  select * into r from memory_write(v_owner, 'repo::w140/x', 'user::w', 'mine');
+  assert not r.org_routed, '140: a narrower binding cancelled a wider prefix';
 
   -- A key that may not write personal memories is refused, not routed.
   v_failed := false;

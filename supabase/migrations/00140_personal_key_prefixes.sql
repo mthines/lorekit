@@ -9,20 +9,29 @@
 -- An explicit `org` still wins over a prefix; asking for both is refused.
 -- A binding with no prefixes behaves as before.
 
+set local lock_timeout = '3s';
+
 alter table org_scope_bindings
   add column if not exists personal_prefixes text[] not null default '{}';
+
+-- Set by a write that asked for personal, so later writes, edits, archive,
+-- delete and restore without `org` keep meaning that record.
+alter table memories
+  add column if not exists kept_personal boolean not null default false;
+create index if not exists memories_kept_personal_idx
+  on memories (user_id, scope, key) where kept_personal;
 
 -- The binding that routes a scope: an exact one beats any wildcard, and a
 -- longer wildcard beats a shorter one (00111's order, moved here so write,
 -- delete and restore resolve it the same way).
 create or replace function lorekit_scope_binding(p_scope text)
-returns table (org_id uuid, org_slug text, personal_prefixes text[])
+returns table (org_id uuid, org_slug text)
 language sql
 stable
 security definer
 set search_path = public
 as $$
-  select b.org_id, o.slug, b.personal_prefixes
+  select b.org_id, o.slug
     from org_scope_bindings b
     join orgs o on o.id = b.org_id
    where o.deleted_at is null
@@ -37,7 +46,31 @@ as $$
    limit 1
 $$;
 
-create or replace function lorekit_key_stays_personal(p_scope text, p_key text)
+-- The org whose records `p_key` does not name without `org`: the one the scope
+-- routes to, when any of ITS bindings matching the scope lists the key's prefix.
+-- A narrower binding therefore never cancels a wider one's prefixes.
+create or replace function lorekit_personal_prefix_org(p_scope text, p_key text)
+returns uuid
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select w.org_id
+    from lorekit_scope_binding(p_scope) w
+   where exists (
+     select 1
+       from org_scope_bindings b, unnest(b.personal_prefixes) as prefix
+      where b.org_id = w.org_id
+        and (
+          b.scope = p_scope
+          or (right(b.scope, 1) = '*' and p_scope like replace(left(b.scope, -1), '_', '\_') || '%')
+        )
+        and starts_with(p_key, prefix)
+   )
+$$;
+
+create or replace function lorekit_has_kept_personal(p_user_id uuid, p_scope text, p_key text)
 returns boolean
 language sql
 stable
@@ -45,17 +78,19 @@ security definer
 set search_path = public
 as $$
   select exists (
-    select 1
-      from lorekit_scope_binding(p_scope) b, unnest(b.personal_prefixes) as prefix
-     where starts_with(p_key, prefix)
+    select 1 from memories m
+     where m.user_id = p_user_id and m.org_id is null
+       and m.scope = p_scope and m.key = p_key and m.kept_personal
   )
 $$;
 
--- Both answer about any scope, so only the definer functions above call them.
+-- These answer about any scope or user, so only the definer functions above call them.
 revoke execute on function lorekit_scope_binding(text) from public, anon, authenticated;
-revoke execute on function lorekit_key_stays_personal(text, text) from public, anon, authenticated;
+revoke execute on function lorekit_personal_prefix_org(text, text) from public, anon, authenticated;
+revoke execute on function lorekit_has_kept_personal(uuid, text, text) from public, anon, authenticated;
 grant execute on function lorekit_scope_binding(text) to service_role;
-grant execute on function lorekit_key_stays_personal(text, text) to service_role;
+grant execute on function lorekit_personal_prefix_org(text, text) to service_role;
+grant execute on function lorekit_has_kept_personal(uuid, text, text) to service_role;
 
 create or replace function lorekit_scope_set_personal_prefixes(p_org_id uuid, p_scope text, p_prefixes text[])
 returns void
@@ -219,9 +254,11 @@ begin
         message = format('key_org_denied: org=%s', p_org_slug);
     end if;
   else
-    -- 00140: the writer asked for personal, or the binding keeps this key
-    -- personal. Otherwise the binding routes it, as before.
-    if not p_personal and not lorekit_key_stays_personal(p_scope, p_key) then
+    -- 00140: the writer asks for personal or once did for this record, or the
+    -- binding keeps this key personal. Otherwise the binding routes it.
+    if not p_personal
+       and not lorekit_has_kept_personal(p_user_id, p_scope, p_key)
+       and lorekit_personal_prefix_org(p_scope, p_key) is null then
       select b.org_id, b.org_slug into v_binding_org, v_binding_slug
         from lorekit_scope_binding(p_scope) b;
 
@@ -343,6 +380,7 @@ begin
     return query
     update memories as m set
       value         = p_value,
+      kept_personal = m.kept_personal or (p_personal and m.org_id is null),
       tags          = coalesce(p_tags, m.tags),
       source_agent  = coalesce(p_source_agent,  m.source_agent),
       trigger       = coalesce(p_trigger,       m.trigger),
@@ -500,7 +538,7 @@ begin
       user_id, scope, key, value, tags, source_agent, trigger,
       created_at, updated_at, created_by, updated_by, expires_at,
       origin_repo, origin_branch, origin_commit, origin_pr, kind, host, seen_count,
-      attributes, content_type, supersedes
+      attributes, content_type, supersedes, kept_personal
     )
     values (
       p_user_id, p_scope, p_key, p_value, p_tags, p_source_agent, p_trigger,
@@ -508,11 +546,12 @@ begin
       p_user_id, p_user_id, v_expires_at,
       p_origin_repo, p_origin_branch, p_origin_commit, p_origin_pr, p_kind, p_host, 1,
       jsonb_strip_nulls(coalesce(p_attributes, '{}'::jsonb)),
-      coalesce(p_content_type, 'text/markdown'), p_supersedes
+      coalesce(p_content_type, 'text/markdown'), p_supersedes, p_personal
     )
     on conflict (user_id, scope, key) where org_id is null and user_id is not null and archived_at is null
     do update set
       value         = excluded.value,
+      kept_personal = memories.kept_personal or excluded.kept_personal,
       tags          = excluded.tags,
       source_agent  = excluded.source_agent,
       trigger       = excluded.trigger,
@@ -601,9 +640,10 @@ declare
   v_org_id  uuid;
   v_count   integer;
   v_existed boolean;
-  -- 00140: without `org`, a key the binding keeps personal names the
-  -- personal record only.
-  v_stays_personal boolean := lorekit_key_stays_personal(p_scope, p_key);
+  -- 00140: without `org`, a record the caller saved as personal names no org
+  -- record, and a prefix names none in the org whose binding lists it.
+  v_mine_only boolean;
+  v_shielded  uuid := lorekit_personal_prefix_org(p_scope, p_key);
   v_actor   uuid := case
     when auth.role() = 'service_role' then coalesce(p_user_id, auth.uid())
     else auth.uid()
@@ -632,6 +672,7 @@ declare
     and p_user_id is null
   );
 begin
+  v_mine_only := lorekit_has_kept_personal(v_actor, p_scope, p_key);
   -- The scope allowlist, before either branch. LK002 maps to a 403 on both
   -- surfaces, so no second mapping is needed here.
   if not lorekit_api_token_scope_allowed(p_key_scopes, p_scope) then
@@ -696,7 +737,8 @@ begin
         select 1 from memories m
          where m.scope = p_scope and m.key = p_key
            and ( m.user_id = v_actor
-                 or (not v_stays_personal and m.org_id in (select lorekit_member_org_ids(v_actor))) )
+                 or (not v_mine_only and m.org_id is distinct from v_shielded
+                     and m.org_id in (select lorekit_member_org_ids(v_actor))) )
       )
     end;
 
@@ -704,7 +746,7 @@ begin
       delete from memories m
        where m.scope = p_scope and m.key = p_key
          and ( v_service_tier
-               or ( (m.org_id is null or not v_stays_personal)
+               or ( (m.org_id is null or (not v_mine_only and m.org_id is distinct from v_shielded))
                     and lorekit_api_token_org_allowed(p_key_org_access, p_key_org_ids, m.org_id)
                     and case when m.org_id is null then m.user_id = v_actor
                              else m.org_id in (select lorekit_member_org_ids(v_actor))
@@ -717,7 +759,7 @@ begin
          set archived_at = now()
        where m.scope = p_scope and m.key = p_key and m.archived_at is null
          and ( v_service_tier
-               or ( (m.org_id is null or not v_stays_personal)
+               or ( (m.org_id is null or (not v_mine_only and m.org_id is distinct from v_shielded))
                     and lorekit_api_token_org_allowed(p_key_org_access, p_key_org_ids, m.org_id)
                     and case when m.org_id is null then m.user_id = v_actor
                              else m.org_id in (select lorekit_member_org_ids(v_actor))
@@ -730,13 +772,16 @@ begin
 end;
 $$;
 
+drop function if exists restore_memory(uuid, text, text, text[], text, uuid[]);
+
 create or replace function restore_memory(
   p_user_id uuid,
   p_scope   text default null,
   p_key     text default null,
   p_key_scopes     text[] default '{}',
   p_key_org_access text   default 'all',
-  p_key_org_ids    uuid[] default '{}'
+  p_key_org_ids    uuid[] default '{}',
+  p_org_slug       text   default null
 )
 returns table (restored boolean, existed boolean)
 language plpgsql
@@ -746,9 +791,11 @@ as $$
 declare
   v_count   integer;
   v_existed boolean;
-  -- 00140: without `org`, a key the binding keeps personal names the
-  -- personal record only.
-  v_stays_personal boolean := lorekit_key_stays_personal(p_scope, p_key);
+  v_org_id  uuid;
+  -- 00140: without `org`, a record the caller saved as personal names no org
+  -- record, and a prefix names none in the org whose binding lists it.
+  v_mine_only boolean;
+  v_shielded  uuid := lorekit_personal_prefix_org(p_scope, p_key);
   v_actor   uuid := case
     when auth.role() = 'service_role' then coalesce(p_user_id, auth.uid())
     else auth.uid()
@@ -764,9 +811,34 @@ declare
     and p_user_id is null
   );
 begin
+  v_mine_only := lorekit_has_kept_personal(v_actor, p_scope, p_key);
   if not lorekit_api_token_scope_allowed(p_key_scopes, p_scope) then
     raise exception using errcode = 'LK002',
       message = format('key_scope_denied: scope=%s', p_scope);
+  end if;
+
+  -- 00140: `org` names the org record, as it does for `memory_delete`.
+  if p_org_slug is not null then
+    select o.id into v_org_id from orgs o where o.slug = p_org_slug and o.deleted_at is null;
+    if v_org_id is null then
+      raise exception using errcode = 'P0001', message = format('unknown_org: %s', p_org_slug);
+    end if;
+    if not v_service_tier and not lorekit_org_can(v_actor, v_org_id, 'restore') then
+      raise exception using errcode = 'LK002',
+        message = format('org_permission_denied: org=%s capability=restore', p_org_slug);
+    end if;
+    if not lorekit_api_token_org_allowed(p_key_org_access, p_key_org_ids, v_org_id) then
+      raise exception using errcode = 'LK002', message = format('key_org_denied: org=%s', p_org_slug);
+    end if;
+    v_existed := exists(
+      select 1 from memories m
+       where m.org_id = v_org_id and m.scope = p_scope and m.key = p_key and m.archived_at is not null
+    );
+    update memories m set archived_at = null
+     where m.org_id = v_org_id and m.scope = p_scope and m.key = p_key and m.archived_at is not null;
+    get diagnostics v_count = row_count;
+    return query select (v_count > 0), v_existed;
+    return;
   end if;
 
   -- `existed` covers only rows this user can see.
@@ -779,7 +851,8 @@ begin
       select 1 from memories m
        where m.scope = p_scope and m.key = p_key and m.archived_at is not null
          and ( m.user_id = v_actor
-               or (not v_stays_personal and m.org_id in (select lorekit_member_org_ids(v_actor))) )
+               or (not v_mine_only and m.org_id is distinct from v_shielded
+                   and m.org_id in (select lorekit_member_org_ids(v_actor))) )
     )
   end;
 
@@ -787,7 +860,7 @@ begin
      set archived_at = null
    where m.scope = p_scope and m.key = p_key and m.archived_at is not null
      and ( v_service_tier
-               or ( (m.org_id is null or not v_stays_personal)
+               or ( (m.org_id is null or (not v_mine_only and m.org_id is distinct from v_shielded))
                     and lorekit_api_token_org_allowed(p_key_org_access, p_key_org_ids, m.org_id)
                     and case when m.org_id is null then m.user_id = v_actor
                              else m.org_id in (select lorekit_member_org_ids(v_actor))
@@ -797,3 +870,6 @@ begin
   return query select (v_count > 0), (v_existed or v_count > 0);
 end;
 $$;
+
+revoke execute on function restore_memory(uuid, text, text, text[], text, uuid[], text) from public, anon;
+grant execute on function restore_memory(uuid, text, text, text[], text, uuid[], text) to authenticated, service_role;

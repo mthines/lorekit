@@ -286,7 +286,7 @@ export async function toolWrite(
   // Emit the write outcome as a telemetry attribute (insert vs update) so
   // dashboards can distinguish new memory creation from updates without reading
   // the audit_log table.
-  span.setAttributes({ 'lorekit.write.inserted': row.inserted !== false });
+  span.setAttributes({ 'lorekit.write.inserted': row.inserted !== false, 'lorekit.write.org_routed': !!row.org_routed });
 
   await recordAuditDeferred(
     db,
@@ -1122,11 +1122,11 @@ export async function toolRestore(
   // rather than a raw service-role .update().
   keyScoping?: KeyRestriction,
 ) {
-  const { scope: rawScope, key } = params;
+  const { scope: rawScope, key, org } = params;
   if (!rawScope || !key) throw new UserInputError('scope and key are required');
   const scope = validateScope(rawScope);
 
-  span.setAttributes({ 'lorekit.scope': scope, 'lorekit.key': key });
+  span.setAttributes({ 'lorekit.scope': scope, 'lorekit.key': key, ...(org ? { 'lorekit.org': org } : {}) });
 
   const tracedDb = createTracedClient(db, span);
   const { data, error } = await tracedDb
@@ -1137,6 +1137,7 @@ export async function toolRestore(
       p_key_scopes: keyScoping?.scopes ?? [],
       p_key_org_access: keyScoping?.orgAccess ?? 'all',
       p_key_org_ids: keyScoping?.orgIds ?? [],
+      ...(org ? { p_org_slug: org } : {}),
     })
     .single();
   if (error) {

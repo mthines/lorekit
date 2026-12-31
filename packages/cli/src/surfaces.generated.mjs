@@ -504,6 +504,10 @@ export const MCP_TOOL_DEFS = [
         "key": {
           "type": "string",
           "description": "Lesson identifier, unique within the scope. Max 512 characters."
+        },
+        "org": {
+          "type": "string",
+          "description": "Org slug whose record to restore. Omit for your own record."
         }
       }
     },

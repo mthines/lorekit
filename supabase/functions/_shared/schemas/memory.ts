@@ -446,6 +446,8 @@ export type DeleteMemoryQuery = z.infer<typeof DeleteMemoryQuerySchema>;
 export const RestoreMemoryBodySchema = z.object({
   scope: RawScopeSchema,
   key: z.string().min(1).max(512),
+  // 00140: restore that org's record, as `org` does on delete.
+  org: z.string().min(1).max(50).optional(),
 });
 export type RestoreMemoryBody = z.infer<typeof RestoreMemoryBodySchema>;
 

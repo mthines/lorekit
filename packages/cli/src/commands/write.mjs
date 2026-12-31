@@ -464,14 +464,6 @@ export async function write(args) {
     return { exitCode: 1, 'lorekit.cli.write.store': storeName, 'lorekit.cli.write.edit': true, 'lorekit.cli.write.edit_unsupported': true };
   }
 
-  // A server that predates 00140 drops `personal` and routes by the binding, so
-  // an answer without a destination means the record may be in the org.
-  if (result.personal === false) {
-    err(`${c.red('Error:')} the remote store does not support --personal: it wrote ${scope}::${key} where the scope's binding sends it.`);
-    err(`Upgrade the server, then check the memory with ${c.cyan(`lorekit show ${scope}::${key}`)}.`);
-    return { exitCode: 1, 'lorekit.cli.write.store': storeName };
-  }
-
   if (args.json) {
     log(JSON.stringify({
       scope,

@@ -389,14 +389,14 @@ export const MCP_TOOLS = [
       },
     },
     returns:
-      '`{ "id": "<uuid>", "created_at": "<iso>", "version": <int> }` — the `id` is stable across updates and is what `supersedes` and `cited` accept; `version` is the content version after this write, the value to pass as `expected_version` next time — plus optional `"expires_at"` and `"notice"` (when a write fell back to personal because the scope is bound to an org the caller cannot write to).',
+      '`{ "id": "<uuid>", "created_at": "<iso>", "version": <int> }` — the `id` is stable across updates and is what `supersedes` and `cited` accept; `version` is the content version after this write, the value to pass as `expected_version` next time — plus `"org"` (the org slug the record was saved under, `null` for personal) and optional `"expires_at"` and `"notice"` (when a write fell back to personal because the scope is bound to an org the caller cannot write to).',
     notes: [
       '**Provenance (`origin_*`):** `scope` says where a lesson *applies*; the four `origin_*` fields say where it was *recorded from*. Each is independently optional and the last KNOWN value wins — on an update, a field you omit keeps whatever a previous write recorded rather than being erased. A malformed value is rejected, never silently dropped.',
       '**Record extensions (`attributes`, `content_type`, `supersedes`):** additive, and a write that omits them behaves exactly as before. `attributes` holds metadata no column anticipates — a CI run URL, a PR number, an owning team — under namespaced keys; it is merged on update, so name only the keys you change. `content_type: "application/json"` marks a value a program should parse (a CI result, a structured finding), and the server rejects one that does not parse. `supersedes` links a corrected lesson to the one it replaces, by the old one\u2019s `id`, so the history survives a re-key; the target must have the same owner as the memory being written (personal to personal, or the same org), and any other id, including one you cannot read, is rejected exactly like one that does not exist.',
       '**Versions (`version`, `expected_version`):** every memory starts at version 1 and gains 1 each time its content changes — `value`, `content_type`, `attributes`, `tags`, or `supersedes` being set. A TTL change, a re-write of identical content, archive/restore and read counters do not move it, so a reader can tell a corrected memory from a re-sighted one. Pass `expected_version` to make a write conditional: a mismatch fails with a `version_conflict` error stating the current version, and nothing is written. Re-read, reconcile, and retry with that version.',
       '**Sightings and edits (`seen_count`, `edit`):** a write to an existing key is the next sighting of that lesson and adds 1 to its `seen_count`, the recurrence count that marks a lesson for promotion into a rule. A groomer fixing a lesson in place is not a sighting, so pass `edit: true`: the content changes, the version counts it, `seen_count` does not move, and nothing is created when the key is missing.',
       '**Citations (`cited`):** the one signal read counts cannot produce. A lesson injected at session start is already in your context and is applied without ever being fetched, so LoreKit can measure whether lore was *looked up* but not whether it *worked* — `cited` is where you say so. Each entry is a `scope::key` you were shown; they raise the cited lesson\u2019s `cited_count` and are grouped by the run\u2019s correlation id. Recorded once per run, so a retried write does not inflate anything, and every failure mode is silent: an unknown reference, a self-citation, and anything past 32 entries are dropped and the write still succeeds.',
-      '**Scope→org binding:** An org admin can bind a scope (e.g. a repo) — or a WILDCARD prefix such as `repo::owner/*` or `branch::owner/repo::*`, matching every scope under it — to an org. A write under a bound scope with no explicit `org` auto-routes to that org for write-capable members, resolved MOST-SPECIFIC-WINS when several bindings match (an exact scope beats any wildcard; a longer wildcard prefix beats a shorter one). A non-member\u2019s write falls back to personal (never rejected) with a `notice` \u2014 except from a token limited to selected orgs (`orgs_only`), which may not write personal memories: that write is refused, so pass `org`.',
+      '**Scope→org binding:** An org admin can bind a scope (e.g. a repo) — or a WILDCARD prefix such as `repo::owner/*` or `branch::owner/repo::*`, matching every scope under it — to an org. A write under a bound scope with no explicit `org` auto-routes to that org for write-capable members (unless it passes `personal: true`, the record was first saved that way, or its key starts with one of the binding\u2019s personal key prefixes), resolved MOST-SPECIFIC-WINS when several bindings match (an exact scope beats any wildcard; a longer wildcard prefix beats a shorter one). A non-member\u2019s write falls back to personal (never rejected) with a `notice` \u2014 except from a token limited to selected orgs (`orgs_only`), which may not write personal memories: that write is refused, so pass `org`.',
     ],
   },
   {
@@ -604,7 +604,15 @@ export const MCP_TOOLS = [
     annotations: writeHints({ destructive: false, idempotent: true }),
     auth: 'token-or-jwt',
     surfaces: { mcp: true, cli: 'restore', rest: 'POST /restore', handler: 'toolRestore' },
-    inputSchema: { type: 'object', required: ['scope', 'key'], properties: { scope, key } },
+    inputSchema: {
+      type: 'object',
+      required: ['scope', 'key'],
+      properties: {
+        scope,
+        key,
+        org: { type: 'string', description: 'Org slug whose record to restore. Omit for your own record.' },
+      },
+    },
     returns: '`{ "restored": true }` if restored, `{ "restored": false }` if already active or not found.',
   },
   {

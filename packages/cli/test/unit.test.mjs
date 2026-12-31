@@ -2063,6 +2063,7 @@ test('RemoteStore.putEntry preserves created via created_at and sends the entry 
     // RPC's 'keep' branch (migration 00031), which would leave an existing
     // remote expiry in place and quietly keep a permanent lesson dying.
     clear_ttl: true,
+    personal: true,
   });
   // The fidelity contract, asserted as an ABSENCE: the hosted write owns both
   // of these, so shipping them would be a client claiming a server-derived

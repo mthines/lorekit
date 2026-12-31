@@ -719,8 +719,11 @@ export function LessonDetailSheet({ lesson, onClose, onMutated, layout = 'auto',
   function handleArchive() {
     if (!lesson) return;
     const { scope, key } = lesson;
+    // An org record is named with its org, so your own record of the same key
+    // is left alone (and a kept-personal key still reaches the org's).
+    const org = lesson.org?.slug;
     if (isArchived) {
-      restoreMutation.mutate({ scope, key }, {
+      restoreMutation.mutate({ scope, key, org }, {
         onSuccess: (result) => {
           if (result.error) {
             track({ name: 'lore.memory_archive_toggled', action: 'restore', outcome: 'error' });
@@ -741,7 +744,7 @@ export function LessonDetailSheet({ lesson, onClose, onMutated, layout = 'auto',
           track({ name: 'lore.memory_archive_toggled', action: 'restore', outcome: 'error' }),
       });
     } else {
-      archiveMutation.mutate({ scope, key }, {
+      archiveMutation.mutate({ scope, key, org }, {
         onSuccess: (result) => {
           if (result.error) {
             track({ name: 'lore.memory_archive_toggled', action: 'archive', outcome: 'error' });

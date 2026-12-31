@@ -84,6 +84,8 @@ export async function handleRestore(
         p_key_scopes: keyRestriction(auth)?.scopes ?? [],
         p_key_org_access: keyRestriction(auth)?.orgAccess ?? 'all',
         p_key_org_ids: keyRestriction(auth)?.orgIds ?? [],
+        // 00140: sent only when named, so a plain restore is the call it was before.
+        ...(validated.data.org ? { p_org_slug: validated.data.org } : {}),
       })
       .single();
     if (error) {

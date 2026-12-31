@@ -518,8 +518,10 @@ async function deepCheckRemote(store, root, record) {
     value: 'LoreKit doctor round-trip check. Safe to delete.',
     tags: ['skill::lorekit-memory', 'source::doctor'],
     trigger: 'manual',
+    // The probe is the runner's own record, never an org's.
+    personal: true,
   });
-  if (!w.ok) {
+  if (!w.ok && w.code !== 'personal_unsupported') {
     record('fail', 'round-trip', `write failed: ${w.error ? w.error.message || w.error.code : w.networkError}`);
     return;
   }

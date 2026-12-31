@@ -393,14 +393,6 @@ function sortScopes(rows) {
 // normally (the remote store then reports `edit: false`). Surface that as a
 // failed call so an agent never takes a counted sighting for an edit.
 export function refuseUnacknowledgedEdit(args = {}, result) {
-  if (result?.ok !== false && result?.personal === false) {
-    return {
-      ...result,
-      ok: false,
-      code: 'personal_unsupported',
-      error: `personal_unsupported: the server ignored \`personal\` and wrote ${args.scope}::${args.key} where the scope's binding sends it. Upgrade the server.`,
-    };
-  }
   if (!args.edit || !result || result.ok === false || result.edit !== false) return result;
   return {
     ...result,

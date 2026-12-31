@@ -464,8 +464,18 @@ class RemoteStore {
       // Where the record landed: the org's slug, or null for personal. Absent from a
       // server that predates 00140, which also ignores `personal`.
       ...(res.ok && res.data?.org !== undefined ? { org: res.data.org?.slug ?? null } : {}),
-      // Reported only when a personal write was not acknowledged as one.
-      ...(personal && res.ok && res.data?.org !== null ? { personal: false } : {}),
+      // A personal write a server did not acknowledge is a FAILURE for every
+      // caller (CLI, stdio MCP, offline replay): the record may be in the org.
+      ...(personal && res.ok && res.data?.org !== null
+        ? {
+          ok: false,
+          code: 'personal_unsupported',
+          error: {
+            code: 'personal_unsupported',
+            message: `the server does not support --personal: it wrote ${scope}::${key} where the scope's binding sends it. Upgrade the server, then check the record.`,
+          },
+        }
+        : {}),
     };
   }
 
@@ -646,7 +656,13 @@ class RemoteStore {
       // store does not know, and the server would reject the write.
       attributes: entry.attributes && Object.keys(entry.attributes).length ? entry.attributes : undefined,
       content_type: entry.content_type ?? undefined,
+      // 00140: a local lesson is the writer's own; a bound scope must not
+      // route a migration into the org.
+      personal: true,
     }));
+    // A server that predates 00140 ignores `personal` and wrote as it always
+    // did, which is not a failed migration.
+    if (result.code === 'personal_unsupported') Object.assign(result, { ok: true, error: null, code: null });
     // Always present, like every other key in this envelope — a caller must
     // not have to know which branch produced the result to read it.
     // Both flags describe what HAPPENED, so they are false on a write that did
@@ -662,23 +678,24 @@ class RemoteStore {
   // Natural-key DELETE. Without `force` the server soft-archives (stamps
   // `archived_at`); `?force=true` hard-deletes the row outright — both forms of
   // the same REST route (supabase/functions/memories/handlers/remove.ts).
-  async delete({ scope, key, force = false } = {}) {
+  async delete({ scope, key, force = false, org } = {}) {
     const p = new URLSearchParams({ scope, key });
     if (force) p.set('force', 'true');
+    if (org) p.set('org', org);
     const res = await this._rest(`/memories?${p}`, { method: 'DELETE' });
     return { ok: res.ok, error: res.error, networkError: res.networkError };
   }
 
-  async archive({ scope, key } = {}) {
+  async archive({ scope, key, org } = {}) {
     // Soft-archive = DELETE without force
-    return this.delete({ scope, key, force: false });
+    return this.delete({ scope, key, force: false, org });
   }
 
   // Natural-key RESTORE — un-archive a soft-deleted memory. POST
   // /memories/restore with {scope, key} (supabase/functions/memories/handlers/
   // restore.ts). Symmetric with archive; reach decided server-side (00138).
-  async restore({ scope, key } = {}) {
-    const res = await this._rest('/memories/restore', { method: 'POST', body: { scope, key } });
+  async restore({ scope, key, org } = {}) {
+    const res = await this._rest('/memories/restore', { method: 'POST', body: { scope, key, ...(org ? { org } : {}) } });
     return { ok: res.ok, error: res.error, networkError: res.networkError };
   }
 

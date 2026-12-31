@@ -287,7 +287,7 @@ Requires **write** permission.
 
 MCP annotations: write, destructive, not idempotent, closed-world.
 
-Returns: `{ "id": "<uuid>", "created_at": "<iso>", "version": <int> }` — the `id` is stable across updates and is what `supersedes` and `cited` accept; `version` is the content version after this write, the value to pass as `expected_version` next time — plus optional `"expires_at"` and `"notice"` (when a write fell back to personal because the scope is bound to an org the caller cannot write to).
+Returns: `{ "id": "<uuid>", "created_at": "<iso>", "version": <int> }` — the `id` is stable across updates and is what `supersedes` and `cited` accept; `version` is the content version after this write, the value to pass as `expected_version` next time — plus `"org"` (the org slug the record was saved under, `null` for personal) and optional `"expires_at"` and `"notice"` (when a write fell back to personal because the scope is bound to an org the caller cannot write to).
 
 **Provenance (`origin_*`):** `scope` says where a lesson *applies*; the four `origin_*` fields say where it was *recorded from*. Each is independently optional and the last KNOWN value wins — on an update, a field you omit keeps whatever a previous write recorded rather than being erased. A malformed value is rejected, never silently dropped.
 
@@ -299,7 +299,7 @@ Returns: `{ "id": "<uuid>", "created_at": "<iso>", "version": <int> }` — the `
 
 **Citations (`cited`):** the one signal read counts cannot produce. A lesson injected at session start is already in your context and is applied without ever being fetched, so LoreKit can measure whether lore was *looked up* but not whether it *worked* — `cited` is where you say so. Each entry is a `scope::key` you were shown; they raise the cited lesson’s `cited_count` and are grouped by the run’s correlation id. Recorded once per run, so a retried write does not inflate anything, and every failure mode is silent: an unknown reference, a self-citation, and anything past 32 entries are dropped and the write still succeeds.
 
-**Scope→org binding:** An org admin can bind a scope (e.g. a repo) — or a WILDCARD prefix such as `repo::owner/*` or `branch::owner/repo::*`, matching every scope under it — to an org. A write under a bound scope with no explicit `org` auto-routes to that org for write-capable members, resolved MOST-SPECIFIC-WINS when several bindings match (an exact scope beats any wildcard; a longer wildcard prefix beats a shorter one). A non-member’s write falls back to personal (never rejected) with a `notice` — except from a token limited to selected orgs (`orgs_only`), which may not write personal memories: that write is refused, so pass `org`.
+**Scope→org binding:** An org admin can bind a scope (e.g. a repo) — or a WILDCARD prefix such as `repo::owner/*` or `branch::owner/repo::*`, matching every scope under it — to an org. A write under a bound scope with no explicit `org` auto-routes to that org for write-capable members (unless it passes `personal: true`, the record was first saved that way, or its key starts with one of the binding’s personal key prefixes), resolved MOST-SPECIFIC-WINS when several bindings match (an exact scope beats any wildcard; a longer wildcard prefix beats a shorter one). A non-member’s write falls back to personal (never rejected) with a `notice` — except from a token limited to selected orgs (`orgs_only`), which may not write personal memories: that write is refused, so pass `org`.
 
 ---
 
@@ -464,6 +464,7 @@ Restore an archived lesson back to active.
 |----------|----------|------|-------------|
 | `scope` | ✓ | string | Canonical scope string, e.g. `repo::mthines/lorekit`. |
 | `key` | ✓ | string | Lesson identifier, unique within the scope. Max 512 characters. |
+| `org` |  | string | Org slug whose record to restore. Omit for your own record. |
 
 Requires **write** permission.
 
@@ -786,7 +787,7 @@ Returns: `{ "protected": boolean }`
 - Roles: `viewer` (read only), `member` (read + write/archive/restore), `admin` (+ hard-delete + invite management), `owner` (+ rename/delete org).
 - Email invites match the signed-in account's email. Handle invites require a linked GitHub account with the matching handle.
 - Scope→org binding: an admin can bind a scope to the org — subsequent writes under that scope auto-route to the org for write-capable members. Non-members fall back to personal (never rejected) with a `notice` — except from a token limited to selected orgs (`orgs_only`), which may not write personal memories: that write is refused, so pass `org`.
-- Keeping records out of a bound org: pass `personal: true` on `memory.write` (CLI `--personal`), or ask an admin to add a personal key prefix (e.g. `user::`) to the binding. Without `org`, writes, edits, archive, delete and restore on a key with such a prefix act on your personal record only. Every write answers with `org`, where the record landed (`null` = personal).
+- Keeping records out of a bound org: pass `personal: true` on `memory.write` (CLI `--personal`), or ask an admin to add a personal key prefix (e.g. `user::`) to the binding. Without `org`, writes, edits, archive, delete and restore on a key with such a prefix act on your personal record only; pass `org` to reach the org's record. A record saved with `personal: true` stays personal on later calls that omit it. Every write answers with `org`, where the record landed (`null` = personal).
 - Manage orgs and members at lorekit.io → Settings → Organization.
 
 ## Filtering lore (dashboard Explorer + REST)
