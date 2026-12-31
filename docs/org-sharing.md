@@ -103,8 +103,8 @@ is routed to the org automatically:
   lore. It cannot be combined with `org`.
 - Every write answers with `org`: where the record landed, `null` for personal.
 
-**Keeping some records personal.** A binding can list up to 20 **personal key
-prefixes**, such as `user::`. A write without `org` whose key starts with one
+**Keeping some records personal.** A binding can list up to 20 prefixes, each a
+**personal key prefix** such as `user::`. A write without `org` whose key starts with one
 stays in the writer's personal lore. So do `expected_version` checks, edits,
 archive, delete and restore without `org` on such a key: they act on your
 personal record and never on the org's record with the same key. Pass `org` to
