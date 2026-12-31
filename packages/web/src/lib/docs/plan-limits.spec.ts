@@ -50,6 +50,7 @@ const statements: Record<string, string[]> = {
   'packages/web/src/content/docs/remote.mdx': [`${n(tokenMinute)} requests a minute and ${n(tokenDay)} a day`],
   'packages/web/src/components/landing/WhereLoreLives.tsx': [`${n(accountMinute)} requests a minute`],
   'README.md': [`${n(accountMinute)} requests a minute`],
+  'packages/web/src/content/blog/give-your-agent-a-memory.mdx': [`${n(accountMinute)} requests per minute`],
 };
 
 describe('public docs state the real request limits', () => {
