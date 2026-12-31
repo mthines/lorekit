@@ -210,14 +210,14 @@ did, from `usage_events` over 30 days and the `auth.token_id` span attribute (#7
 | Every other account, per client | max 73 (one CLI bulk push) and 41 (MCP) | max 1,948 (that bulk push), otherwise 483 |
 
 **A per-minute window alone cannot stop this client.** Its average is a tenth of
-the 120/min per-user limit, and any per-minute number low enough to catch it
+the old 120/min per-user limit, and any per-minute number low enough to catch it
 would refuse the legitimate bursts above. What separates it is its **daily
 volume**: about five times the largest legitimate account-day.
 
 Those limits then refused fair use. A shared read-only token, one public MCP
 client's built-in knowledge, spent its 5,000 requests by about midday UTC on most
 days of 24–30 December, and each of that client's users got 429s until 00:00. The
-per-user 120/min also sat below the per-token 240/min, so on MCP a token could
+old per-user 120/min also sat below the old per-token 240/min, so on MCP a token could
 never reach its own limit. 00137 raises the free defaults:
 
 - **600 a minute per user** (was 120): above the one measured CLI bulk run
