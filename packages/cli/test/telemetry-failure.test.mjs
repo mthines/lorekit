@@ -5,10 +5,14 @@
 // fake is `fetch` (the OTLP exporter and the API both go through it).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { traceCommand } from '../src/telemetry/telemetry.mjs';
 import { restFetch } from '../src/shared/mcp.mjs';
 import { err, setWriters } from '../src/shared/util.mjs';
 import { purge } from '../src/commands/purge.mjs';
+import { show } from '../src/commands/show.mjs';
 import {
   ERROR_TYPES,
   MAX_FAILURE_MESSAGE_LENGTH,
@@ -193,4 +197,54 @@ test('AC6 success spans are unchanged: status OK, no message, no error.* or http
   const again = await spanFor('show', async () => 0);
   assert.equal(again.attrs['error.type'], undefined);
   assert.equal(again.span.status.code, 1);
+});
+
+/** The real `show` against an empty offline store and a faked remote answer. */
+async function showSpan(refs, apiResponse, env = {}) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'lk-show-miss-'));
+  const prev = { ...process.env };
+  Object.assign(process.env, { LOREKIT_HOME: home, ...env });
+  const restore = noisy();
+  try {
+    const args = { _: ['show', ...refs], dir: home, endpoint: 'https://api.example.test', token: 'lk_rw_test' };
+    return await spanFor('show', () => show(args), apiResponse);
+  } finally {
+    restore();
+    for (const key of ['LOREKIT_HOME', ...Object.keys(env)]) {
+      if (prev[key] === undefined) delete process.env[key];
+      else process.env[key] = prev[key];
+    }
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
+const answer = (body, status = 200) => ({ ok: status < 300, status, body: JSON.stringify(body) });
+
+test('show miss, one ref: not_found when every store looked, the read\'s own type when one failed', async () => {
+  const clean = await showSpan(['global::absent'], answer({ entries: [] }));
+  assert.equal(clean.attrs['error.type'], 'not_found');
+  assert.equal(clean.attrs['http.response.status_code'], undefined);
+  assert.equal(clean.attrs['lorekit.cli.outcome'], 'failure');
+  assert.equal(clean.attrs['lorekit.cli.exit_code'], '1');
+
+  const broken = await showSpan(['global::absent'], answer({ error: 'boom' }, 500));
+  assert.equal(broken.attrs['error.type'], 'server');
+
+  // Both stores denied: nobody looked, so nothing was "not found".
+  const unread = await showSpan(['global::absent'], answer({ entries: [] }), { LOREKIT_DENY: 'local,remote' });
+  assert.equal(unread.attrs['error.type'], 'unknown');
+});
+
+test('show miss, many refs: not_found only when no ref went unread', async () => {
+  const refs = ['global::absent-a', 'global::absent-b'];
+  const clean = await showSpan(refs, answer({ entries: [], missing: refs }));
+  assert.equal(clean.attrs['error.type'], 'not_found');
+  assert.equal(clean.attrs['lorekit.cli.exit_code'], '1');
+
+  // The remote answered for one ref only: the other was never looked up.
+  const partial = await showSpan(refs, answer({ entries: [], missing: [refs[0]] }));
+  assert.equal(partial.attrs['error.type'], 'unknown');
+
+  const refused = await showSpan(refs, answer({ error: 'nope' }, 401));
+  assert.equal(refused.attrs['error.type'], 'auth');
 });
