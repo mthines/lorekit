@@ -31653,18 +31653,21 @@ set local lock_timeout = '3s';
 alter table org_scope_bindings
   add column if not exists personal_prefixes text[] not null default '{}';
 
--- Set by a write that asked for personal, so later writes, edits, archive,
--- delete and restore without `org` keep meaning that record.
-alter table memories
-  add column if not exists kept_personal boolean not null default false;
--- LOCK WINDOW: not `CONCURRENTLY`, because a migration is one transaction. The
--- `alter table` above holds ACCESS EXCLUSIVE on `memories` until commit, so reads
--- and writes wait while this scans the table. The index starts empty (every row
--- is false), and `lock_timeout` gives up rather than queue behind a long query.
-create index if not exists memories_kept_personal_idx
-  on memories (user_id, scope, key) where kept_personal;
-comment on index memories_kept_personal_idx is
-  'Finds whether a user keeps a (scope, key) personal (00140).';
+-- The keys a user asked to keep personal. It lives apart from `memories`, so the
+-- choice outlives the record: archive, TTL expiry and purge do not send the key
+-- back to the org. Only a force delete by scope and key forgets it.
+create table if not exists memory_personal_keys (
+  user_id    uuid        not null references auth.users (id) on delete cascade,
+  scope      text        not null,
+  key        text        not null,
+  created_at timestamptz not null default now(),
+  primary key (user_id, scope, key)
+);
+-- No policies: only the SECURITY DEFINER functions and the service role read it.
+alter table memory_personal_keys enable row level security;
+revoke all on memory_personal_keys from public, anon, authenticated;
+comment on table memory_personal_keys is
+  '00140: (user, scope, key) a write asked to keep personal, whatever the scope binding says.';
 
 -- The binding that routes a scope: an exact one beats any wildcard, and a
 -- longer wildcard beats a shorter one (00111's order, moved here so write,
@@ -31723,9 +31726,8 @@ security definer
 set search_path = public
 as $$
   select exists (
-    select 1 from memories m
-     where m.user_id = p_user_id and m.org_id is null
-       and m.scope = p_scope and m.key = p_key and m.kept_personal
+    select 1 from memory_personal_keys k
+     where k.user_id = p_user_id and k.scope = p_scope and k.key = p_key
   )
 $$;
 
@@ -31914,6 +31916,13 @@ begin
         v_org_id := v_binding_org;
       end if;
     end if;
+
+    -- 00140: remember the choice, so later calls that omit it mean the same.
+    if p_personal and p_user_id is not null then
+      insert into memory_personal_keys (user_id, scope, key)
+      values (p_user_id, p_scope, p_key)
+      on conflict do nothing;
+    end if;
   end if;
 
   -- 00116: a PERSONAL write is gated by the key's tenancy too. Every branch
@@ -32025,7 +32034,6 @@ begin
     return query
     update memories as m set
       value         = p_value,
-      kept_personal = m.kept_personal or (p_personal and m.org_id is null),
       tags          = coalesce(p_tags, m.tags),
       source_agent  = coalesce(p_source_agent,  m.source_agent),
       trigger       = coalesce(p_trigger,       m.trigger),
@@ -32183,7 +32191,7 @@ begin
       user_id, scope, key, value, tags, source_agent, trigger,
       created_at, updated_at, created_by, updated_by, expires_at,
       origin_repo, origin_branch, origin_commit, origin_pr, kind, host, seen_count,
-      attributes, content_type, supersedes, kept_personal
+      attributes, content_type, supersedes
     )
     values (
       p_user_id, p_scope, p_key, p_value, p_tags, p_source_agent, p_trigger,
@@ -32191,12 +32199,11 @@ begin
       p_user_id, p_user_id, v_expires_at,
       p_origin_repo, p_origin_branch, p_origin_commit, p_origin_pr, p_kind, p_host, 1,
       jsonb_strip_nulls(coalesce(p_attributes, '{}'::jsonb)),
-      coalesce(p_content_type, 'text/markdown'), p_supersedes, p_personal
+      coalesce(p_content_type, 'text/markdown'), p_supersedes
     )
     on conflict (user_id, scope, key) where org_id is null and user_id is not null and archived_at is null
     do update set
       value         = excluded.value,
-      kept_personal = memories.kept_personal or excluded.kept_personal,
       tags          = excluded.tags,
       source_agent  = excluded.source_agent,
       trigger       = excluded.trigger,
@@ -32389,6 +32396,13 @@ begin
     end;
 
     if p_force then
+      -- 00140: deleting your own record for good also forgets that the key is personal.
+      if v_actor is not null
+         and lorekit_api_token_org_allowed(p_key_org_access, p_key_org_ids, null) then
+        delete from memory_personal_keys k
+         where k.user_id = v_actor and k.scope = p_scope and k.key = p_key;
+      end if;
+
       delete from memories m
        where m.scope = p_scope and m.key = p_key
          and ( v_service_tier

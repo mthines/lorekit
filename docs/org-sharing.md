@@ -109,11 +109,13 @@ starts with one stays in the writer's personal lore. So do `expected_version`
 checks, edits, archive, delete and restore without `org` on such a key: they
 act on your personal record and, for members of that org, never on any org's
 record with the same key. Pass `org` to reach that one (`memory.restore` takes
-`org` too, and the dashboard passes it). A record you saved with `personal:
-true` is remembered as personal: the same holds for it without passing the flag
-again, until you delete it. A token limited to selected orgs is refused on
-these keys, because it may not write personal memories. Records already in the
-org stay where they are.
+`org` too, and the dashboard passes it). A write with `personal: true` is
+remembered for your user, scope and key in `memory_personal_keys`, apart from
+the record: the same holds without passing the flag again, also after the
+record is archived, expired or purged. Force-deleting it by scope and key
+forgets the choice. A token limited to selected orgs is refused on these keys,
+because it may not write personal memories. Records already in the org stay
+where they are.
 
 Binding is server-side truth (an `org_scope_bindings` row), not the advisory
 `.lorekit/config.json`. Authorization to *create* a binding requires an

@@ -222,6 +222,58 @@ test('removing an org record still syncs the unsent note queued under the same k
   });
 });
 
+test('an unsent personal note stays personal when it is written again, offline or back online', async () => {
+  for (const secondWriteOffline of [true, false]) {
+    const { store, recover } = make();
+    let down = true;
+    await withHosted(() => (down ? 'down' : { body: { version: 1, org: null } }), async (calls) => {
+      await store.write({ scope: SCOPE, key: 'a', value: 'mine', personal: true });
+      down = secondWriteOffline;
+      if (!down) recover();
+      calls.length = 0;
+      await store.write({ scope: SCOPE, key: 'a', value: 'mine, edited' });
+      if (down) {
+        down = false;
+        recover();
+        calls.length = 0;
+        await store.list({ scope: SCOPE });
+      }
+      assert.equal(calls.find((c) => c.method === 'POST')?.body.personal, true);
+    });
+  }
+});
+
+test('a write to an org keeps the unsent personal note queued under the same key', async () => {
+  const { store, recover } = make();
+  let down = true;
+  await withHosted(({ body }) => (down ? 'down' : { body: { version: 1, org: body?.org ? { slug: body.org } : null } }), async (calls) => {
+    await store.write({ scope: SCOPE, key: 'a', value: 'mine', personal: true });
+    const offline = await store.write({ scope: SCOPE, key: 'a', value: 'theirs', org: 'acme' });
+    assert.equal(offline.ok, false, 'the queue holds one note per key');
+    down = false;
+    recover();
+    calls.length = 0;
+    await store.write({ scope: SCOPE, key: 'a', value: 'theirs', org: 'acme' });
+    const posts = calls.filter((c) => c.method === 'POST').map((c) => [c.body.value, c.body.personal, c.body.org]);
+    assert.deepEqual(posts, [['theirs', undefined, 'acme'], ['mine', true, undefined]]);
+  });
+});
+
+test('a replay the server cannot keep personal is a conflict, not a sync', async () => {
+  const { store, recover } = make();
+  let down = true;
+  // A server that predates 00140: no `org` in the answer, and the read finds the same text.
+  await withHosted(() => (down ? 'down' : { body: { version: 1, entries: [row('a', 'mine')] } }), async () => {
+    await store.write({ scope: SCOPE, key: 'a', value: 'mine', personal: true });
+    down = false;
+    recover();
+    const res = await store.list({ scope: SCOPE });
+    assert.equal(res.cache.synced, 0);
+    assert.equal(res.cache.conflicts, 1);
+    assert.equal(store.cacheStatus().pending, 0);
+  });
+});
+
 test('after repeated outages the remote is not asked again until the breaker closes', async () => {
   const dir = tmp();
   let clock = 1_000;

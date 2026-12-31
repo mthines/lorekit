@@ -13880,6 +13880,24 @@ begin
   assert (select value from memories where key = 'note' and org_id = v_org and archived_at is null) = 'org copy',
     '140: delete without org reached the org record beside a personal one';
 
+  -- The choice outlives the record: archived and purged, or expired and purged.
+  perform memory_write(v_owner, v_scope, 'kept', 'private', p_personal => true);
+  perform memory_delete(v_owner, null, v_scope, 'kept', false);
+  delete from memories where key = 'kept' and user_id = v_owner;  -- what the purge does
+  select * into r from memory_write(v_owner, v_scope, 'kept', 'private, back');
+  assert not r.org_routed, '140: a purged personal record sent the next write to the org';
+  -- Another member's choice is their own.
+  select * into r from memory_write(v_member, v_scope, 'kept', 'theirs');
+  assert r.org_routed, '140: one user''s choice kept another user''s write personal';
+  -- A plain archive keeps the choice; a force delete forgets it.
+  perform memory_delete(v_owner, null, v_scope, 'kept', true);
+  select * into r from memory_write(v_owner, v_scope, 'kept', 'shared');
+  assert r.org_routed, '140: a force delete must forget the choice';
+  assert not has_table_privilege('authenticated', 'memory_personal_keys', 'select')
+     and not has_table_privilege('anon', 'memory_personal_keys', 'select')
+     and (select relrowsecurity from pg_class where relname = 'memory_personal_keys'),
+    '140: the API roles can read other users'' personal keys';
+
   -- A prefix key without org keeps every org's record, not only the binding org's.
   insert into orgs (id, slug, name, created_by) values ('00000000-0000-0000-0000-000000014004', 'org-140b', 'b', v_owner);
   insert into org_members (org_id, user_id, role) values ('00000000-0000-0000-0000-000000014004', v_owner, 'owner')
