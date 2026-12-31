@@ -66,7 +66,7 @@ async function checkRollback(client) {
   const apply = (file) => client.query(`begin;\n${stripMeta(fs.readFileSync(path.resolve(repo, file), 'utf8'))}\ncommit;`);
   const applyWitnessed = async () => { for (const file of witnessed) await apply(file); };
   const schema = async () => JSON.stringify([
-    (await client.query("select oid::regprocedure::text as fn, prosrc, prosecdef, proacl::text from pg_proc where pronamespace = 'public'::regnamespace order by 1")).rows,
+    (await client.query("select oid::regprocedure::text as fn, prosrc, prosecdef, has_function_privilege('anon', oid, 'execute') as anon, has_function_privilege('authenticated', oid, 'execute') as authenticated, has_function_privilege('service_role', oid, 'execute') as service from pg_proc where pronamespace = 'public'::regnamespace order by 1")).rows,
     (await client.query("select tablename, policyname, cmd, qual, with_check from pg_policies where schemaname = 'public' order by 1, 2")).rows,
   ]);
   const before = await schema();
@@ -106,6 +106,8 @@ try {
       c.on('error', () => undefined); // stopping the server after a failure must not hide the reason
       await c.connect();
       await c.query(fs.readFileSync(path.join(repo, 'supabase/tests/bare-postgres-bootstrap.sql'), 'utf8'));
+      // Production grants every new function to the API roles; a rollback restores grants, so match it.
+      if (rollback) await c.query('alter default privileges in schema public grant execute on functions to anon, authenticated, service_role');
       for (const f of fs.readdirSync(path.join(repo, 'supabase/migrations')).filter((x) => x.endsWith('.sql')).sort()) {
         if (rollback && f >= path.basename(witnessed[0])) break;
         try { await c.query(stripMeta(fs.readFileSync(path.join(repo, 'supabase/migrations', f), 'utf8'))); }
