@@ -47,7 +47,7 @@ A `429` with the code `memory_cap` is different: you've reached the number of me
 ## What the CLI does
 
 - **Commands** show LoreKit's message and don't retry. A refused write exits with an error.
-- **Session hooks** never block your agent. A refused read means no lessons are added to that session.
+- **Session hooks** never block your agent. Lessons that can't be read are left out of that session.
 - **`lorekit migrate`** slows itself down to stay under the limits and retries a refusal that clears within a minute. It doesn't wait out the daily limit. Run it again after 00:00 UTC; it is safe to re-run.
 
 ## Staying under the limits
