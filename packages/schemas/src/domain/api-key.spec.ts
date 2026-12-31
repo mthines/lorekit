@@ -20,6 +20,13 @@ describe('groomScopeAllowedByKey', () => {
     expect(groomScopeAllowedByKey([], 'global')).toBe(true);
   });
 
+  it('lets a key run a repo only when it covers every branch the run reaches', () => {
+    expect(groomScopeAllowedByKey(['repo::o/r'], 'repo::o/r')).toBe(false);
+    expect(groomScopeAllowedByKey(['repo::o/r', 'branch::o/r::feat*'], 'repo::o/r')).toBe(false);
+    expect(groomScopeAllowedByKey(['repo::o/r', 'branch::o/r::*'], 'repo::o/r')).toBe(true);
+    expect(groomScopeAllowedByKey(['branch::o/r::*'], 'repo::o/r')).toBe(false);
+  });
+
   it('otherwise follows the allowlist', () => {
     expect(groomScopeAllowedByKey(['project::x'], 'project::x')).toBe(true);
     expect(groomScopeAllowedByKey(['project::x'], 'project::y')).toBe(false);
