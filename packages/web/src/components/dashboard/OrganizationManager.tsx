@@ -34,7 +34,8 @@ import {
 } from '@/lib/orgs';
 import { inviteMember, listInvites, revokeInvite, type OrgInvite } from '@/lib/org-invites';
 import { listMemberIdentities, type OrgMemberIdentity } from '@/lib/org-members';
-import { listScopeBindings, bindScope, unbindScope, type ScopeBinding } from '@/lib/scope-bindings';
+import { listScopeBindings, bindScope, unbindScope, setScopePersonalPrefixes, type ScopeBinding } from '@/lib/scope-bindings';
+import { PersonalPrefixes } from '@/components/dashboard/PersonalPrefixes';
 import { normalizeSlug } from '@/lib/org-slug';
 import {
   roleCapabilities,
@@ -674,7 +675,7 @@ export function OrganizationManager({ initialOrgs, currentUserId }: Organization
     // Adding it to `bindings` is also what stops the picker offering it again.
     setBindings((prev) => [
       ...prev,
-      { id: result.id, org_id: org.id, scope, created_by: null, created_at: new Date().toISOString() },
+      { id: result.id, org_id: org.id, scope, created_by: null, personal_prefixes: [], created_at: new Date().toISOString() },
     ]);
     showToast(`Scope ${scope} bound to ${org.name}.`, 'success');
     return null;
@@ -911,23 +912,35 @@ export function OrganizationManager({ initialOrgs, currentUserId }: Organization
                       layout
                       exit={{ opacity: 0, x: 20 }}
                       transition={{ duration: 0.2 }}
-                      className="flex items-center gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-raised)] px-3 py-2.5"
+                      className="flex flex-col gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-raised)] px-3 py-2.5"
                     >
-                      <Link className="size-4 shrink-0 text-[var(--color-content-tertiary)]" aria-hidden />
-                      <span className="min-w-0 flex-1 truncate font-mono text-sm text-[var(--color-content-primary)]">
-                        {binding.scope}
-                      </span>
-                      <Button
-                        type="button"
-                        variant="danger-outline"
-                        size="sm"
-                        analyticsId="org.scope-unbind"
-                        onClick={() => setConfirm({ kind: 'unbind', binding })}
-                        aria-label={`Unbind scope ${binding.scope}`}
-                        leftIcon={<Unlink className="size-3.5" aria-hidden />}
-                      >
-                        Unbind
-                      </Button>
+                      <div className="flex items-center gap-3">
+                        <Link className="size-4 shrink-0 text-[var(--color-content-tertiary)]" aria-hidden />
+                        <span className="min-w-0 flex-1 truncate font-mono text-sm text-[var(--color-content-primary)]">
+                          {binding.scope}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="danger-outline"
+                          size="sm"
+                          analyticsId="org.scope-unbind"
+                          onClick={() => setConfirm({ kind: 'unbind', binding })}
+                          aria-label={`Unbind scope ${binding.scope}`}
+                          leftIcon={<Unlink className="size-3.5" aria-hidden />}
+                        >
+                          Unbind
+                        </Button>
+                      </div>
+                      <PersonalPrefixes
+                        scope={binding.scope}
+                        prefixes={binding.personal_prefixes}
+                        onSave={async (next) => {
+                          const res = await setScopePersonalPrefixes(selectedOrg.id, binding.scope, next);
+                          if (res.error) return res.error;
+                          setBindings((all) => all.map((b) => (b.id === binding.id ? { ...b, personal_prefixes: next } : b)));
+                          return null;
+                        }}
+                      />
                     </motion.div>
                   ))}
                 </AnimatePresence>
