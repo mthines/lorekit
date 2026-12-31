@@ -1,0 +1,55 @@
+---
+title: "Rate limits"
+description: "The hosted free plan's request limits: how many requests a token and an account may make, when the limits reset, what a refused request looks like, and what the CLI does."
+order: 14
+keywords: ["rate limit", "rate limiting", "429", "Retry-After", "quota", "requests per day", "requests per minute", "rate_limited", "api token"]
+---
+
+These limits apply to the hosted free plan. A [self-hosted](/docs/self-host) project sets its own.
+
+| Limit | Requests |
+|-------|----------|
+| One API token, per minute | 300 |
+| One API token, per day | 10,000 |
+| Your account, per minute | 600 |
+
+A request has to fit all the limits that apply to it.
+
+- **Per token.** Every request made with an API token counts, on REST and MCP alike, including the calls an MCP client makes to connect. One busy token doesn't use up another token's budget. Requests refused over MCP still count toward your account's minute, so a token that keeps sending more than 600 a minute also gets your account's other MCP requests refused.
+- **Per account.** Every MCP request counts, across all your tokens. Among REST calls, only storing a memory (`POST /memories`) and the purges count; other REST calls don't.
+- **The dashboard** never uses a token's budget.
+
+You can also store up to 5,000 active memories. Check how much room is left with `npx @lorekit/cli quota`.
+
+## When the limits reset
+
+The daily limit resets at **00:00 UTC**. The per-minute limits reset at the start of the next minute.
+
+## What a refused request looks like
+
+LoreKit answers HTTP `429 Too Many Requests` with a `Retry-After` header: the number of seconds to wait. A REST refusal by a token limit looks like this:
+
+```json
+{
+  "error": "This API token has used its daily request limit of 10000 ...",
+  "code": "rate_limited",
+  "retryAfterSeconds": 32000,
+  "limit_scope": "token",
+  "window": "day",
+  "limit": 10000
+}
+```
+
+`window` is `day` or `minute`. A refusal by the account limit has `code` and `retryAfterSeconds`, without the three token fields. Over MCP, the response is a JSON-RPC error with code `-32029` and the same status and header.
+
+A `429` with the code `memory_cap` is different: you've reached the number of memories you can store, and waiting doesn't help.
+
+## What the CLI does
+
+- **Commands** show LoreKit's message and don't retry. A refused write exits with an error.
+- **Session hooks** never block your agent. Lessons that can't be read are left out of that session.
+- **`lorekit migrate`** slows itself down to stay under the limits and retries a refusal that clears within a minute. It doesn't wait out the daily limit. Run it again after 00:00 UTC; it is safe to re-run.
+
+## Staying under the limits
+
+If a script or agent asks for the same memories again and again, cache the result or ask less often. Wait at least as long as `Retry-After` says before you retry. If you need a higher limit, contact support.

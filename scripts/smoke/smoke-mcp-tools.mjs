@@ -173,7 +173,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * One JSON-RPC round-trip. `auth: null` sends no Authorization header.
  *
  * A 429 is waited out and retried by default. The suite makes a few hundred
- * calls against a 120/min window, and without this the tail of a run — the
+ * calls against a 300/min per-token window, and without this the tail of a run — the
  * CLEANUP most of all — fails on the rate limit and reports every row it wrote
  * as residue. `retryOn429: false` is for the one check that needs to observe a
  * raw 429.
@@ -1089,9 +1089,10 @@ known('unknown-arguments-ignored', 'an unknown tool argument is refused, not ign
 known('rate-limit-response-has-null-id', 'a 429 echoes the request id', async () => {
   // The auth-failure path peeks the id precisely because an `id: null` body
   // "can't be matched to the pending tools/call and also hangs" (mcp/index.ts);
-  // the rate-limit path returns exactly that shape. Costs ~150 parallel calls.
+  // the rate-limit path returns exactly that shape. Costs ~350 parallel calls,
+  // above the 300/min per-token limit.
   const burst = await Promise.all(
-    Array.from({ length: 150 }, (_, i) =>
+    Array.from({ length: 350 }, (_, i) =>
       rpc(
         { jsonrpc: '2.0', id: 900_000 + i, method: 'tools/call', params: { name: 'memory.scopes', arguments: {} } },
         { retryOn429: false },

@@ -13,7 +13,7 @@ only plan right now is **free**:
 
 | Plan | Max memories | Requests/min (user) | Requests/min (per API token) | Requests/day (per API token) |
 |------|-------------|---------------------|------------------------------|------------------------------|
-| free | **5,000**   | 120                 | 240                          | 5,000                        |
+| free | **5,000**   | 600                 | 300                          | 10,000                       |
 
 A user's plan is tracked in `user_plans` (one row per user; absent = free). A
 `user_limits` row overrides any plan ceiling — useful for per-user capacity
@@ -137,8 +137,9 @@ what it isolates and what it does not — is in
 
 ## Rate limiting
 
-Each user is limited to **120 requests per minute** by default, across every
-MCP method (not just writes — read-heavy sieges are throttled too).
+Each user is limited to **600 requests per minute** by default, across every
+MCP method (not just writes — read-heavy sieges are throttled too). One API token
+stops at 300 of them ([per-token limits](#per-token-limits)).
 
 Rate limiting is a **Postgres-backed fixed-window counter**
 (`lorekit_check_rate_limit()` RPC) — not in-memory — because edge function
@@ -173,7 +174,7 @@ the WAL saves Disk IO, and a crash only restarts the current one-minute window.
 
 ## Per-token limits
 
-One API token is limited to **240 requests a minute and 5,000 a day** on the free
+One API token is limited to **300 requests a minute and 10,000 a day** on the free
 plan, counted **per token** (`api_tokens.id`) on the REST functions and the MCP
 server alike. A request over either window gets:
 
@@ -199,8 +200,8 @@ about 18,000 calls a day, 98% of all usage. The per-user limit never touched it:
 /memories` and the purge routes did), and one account's tokens share one
 per-user budget anyway.
 
-Limits are grounded in what clients actually do, from `usage_events` over 30
-days and the `auth.token_id` span attribute (#787):
+The first per-token limits (00133) were grounded in what clients
+did, from `usage_events` over 30 days and the `auth.token_id` span attribute (#787):
 
 | Who | Per minute | Per day |
 |-----|------------|---------|
@@ -210,17 +211,27 @@ days and the `auth.token_id` span attribute (#787):
 | Every other account, per client | max 73 (one CLI bulk push) and 41 (MCP) | max 1,948 (that bulk push), otherwise 483 |
 
 **A per-minute window alone cannot stop this client.** Its average is a tenth of
-the 120/min per-user limit, and any per-minute number low enough to catch it
+the old 120/min per-user limit, and any per-minute number low enough to catch it
 would refuse the legitimate bursts above. What separates it is its **daily
-volume**: about five times the largest legitimate account-day. So the defaults
-are:
+volume**: about five times the largest legitimate account-day.
 
-- **240 a minute**: a runaway-loop guard (above every measured per-account burst
-  except the one 475/min bulk run, which the CLI paces and retries on
-  `Retry-After`). It is not the lever against polling.
-- **5,000 a day**: 1.3× the largest legitimate account-day (3,732), under a
-  third of the runaway token, and at most ~150k invocations a month per token,
-  so the project fits its quota with the heavy token capped.
+Those limits then refused fair use. A shared read-only token, one public MCP
+client's built-in knowledge, spent its 5,000 requests by about midday UTC on most
+days of 24–30 December, and each of that client's users got 429s until 00:00. The
+old per-user 120/min also sat below the old per-token 240/min, so on MCP a token could
+never reach its own limit. 00137 raises the free defaults:
+
+- **600 a minute per user** (was 120): two tokens at full speed. The account
+  ceiling is above the one measured CLI bulk run (475/min), but a single token
+  still stops at 300/min.
+- **300 a minute per token** (was 240): a runaway-loop guard. The requests it
+  lets through take at most half of the account's minute, but requests refused
+  over MCP count toward that minute too, so a token that keeps sending more than
+  600 a minute also gets the account's other MCP requests refused.
+- **10,000 a day per token** (was 5,000): about 3× the largest day of any account
+  but the runaway one (3,364 over 30 days). One token can then reach ~300k
+  invocations a month, against a free-tier quota of 500k for the whole project,
+  so give a heavier token a higher limit per owner (below), not by plan.
 
 ### Rolling back 00133
 
@@ -244,7 +255,7 @@ be safe to run twice.
   with no partial relief. A legitimate heavy token needs a higher limit set for
   its owner (below), not patience.
 - **A large `lorekit migrate --to remote` can exceed the daily budget.** It sends
-  a read and a write per lesson, so roughly 2,500 lessons use a day's 5,000. The
+  a read and a write per lesson, so roughly 5,000 lessons use a day's 10,000. The
   CLI stops retrying once the server's `Retry-After` exceeds its 60 s cap. Its
   closing message then blames an unavailable destination; the daily 429 above it
   is the real cause. A re-run the next UTC day (or after a `user_limits` raise)
@@ -287,7 +298,7 @@ user_limits override  →  plan default (user_plans → plans)  →  lorekit_def
 
 ```sql
 insert into user_limits (user_id, max_memories, requests_per_minute)
-values ('<user-uuid>', 5000, 600)
+values ('<user-uuid>', 5000, 1200)
 on conflict (user_id) do update
   set max_memories = excluded.max_memories,
       requests_per_minute = excluded.requests_per_minute,

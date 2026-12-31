@@ -166,7 +166,7 @@ describe('sweepSmokeArtefacts', () => {
 
   it('deletes with bounded concurrency, so a burst cannot trip the rate limit', async () => {
     // Parallel enough to beat the hook timeout at hosted latency, capped at
-    // SWEEP_CONCURRENCY so a cleanup burst never approaches 120 req/min. With
+    // SWEEP_CONCURRENCY so a cleanup burst never approaches 300 req/min. With
     // more names than the cap, in-flight peaks AT the cap and never above it.
     const names = Array.from({ length: SWEEP_CONCURRENCY * 2 }, (_, i) => `k${i}`);
     let inFlight = 0;

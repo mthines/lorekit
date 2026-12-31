@@ -164,7 +164,7 @@ export interface SweepReport {
  * that a namespace of a dozen-plus keys sweeps in a couple of round-trips
  * instead of one-DELETE-per-key at hosted latency (which pushed the `afterAll`
  * hook past its timeout and failed a deploy on cleanup alone), yet small enough
- * that a burst can never approach the per-user rate limit (120 req/min). The
+ * that a burst can never approach the per-token rate limit (300 req/min). The
  * spec asserts the cap, so raising it is a deliberate edit.
  */
 export const SWEEP_CONCURRENCY = 5;

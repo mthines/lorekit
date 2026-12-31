@@ -422,9 +422,9 @@ Postgres — never a semantic or vector similarity, and nothing on this path cal
 | Limit | Default |
 |-------|---------|
 | Active memories per user | 5,000 |
-| Requests per minute per user | 120 |
-| Requests per minute per API token | 240 |
-| Requests per day per API token | 5,000 |
+| Requests per minute per user | 600 |
+| Requests per minute per API token | 300 |
+| Requests per day per API token | 10,000 |
 
 Archiving a lesson frees cap headroom immediately. Service-role / CI tokens are exempt.
 
@@ -434,6 +434,8 @@ Rate-limited requests receive HTTP 429 with a `Retry-After` header. REST clients
 The per-token limits are counted per API token, on REST and MCP alike, so one
 polling script cannot spend another token's budget. A daily refusal clears at
 00:00 UTC (its `Retry-After` says when); poll less often or cache instead of retrying.
+The per-user limit counts every MCP request. Among REST calls, only storing a memory (`POST /memories`) and the purges count toward it; other REST calls don't.
+The CLI does not retry a refused command; `lorekit migrate` retries a refusal that clears within a minute, and session hooks stay silent.
 
 Telemetry is bounded too. `GET /memories/usage`, `/memories/usage/runs` and `/memories/read-activity` read
 usage events: the last **7 days** as individual events, older history as hourly aggregates

@@ -25,7 +25,7 @@ const STORES: Store[] = [
   {
     name: 'Hosted',
     summary: 'Shared across machines and teammates.',
-    body: 'Every memory is personal by default; org sharing is opt-in. The free plan holds 5,000 active memories at 120 requests a minute.',
+    body: 'Every memory is personal by default; org sharing is opt-in. The free plan holds 5,000 active memories at 600 requests a minute per account (300 per API token).',
     icon: Cloud,
   },
   {

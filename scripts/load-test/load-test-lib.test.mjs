@@ -484,27 +484,27 @@ test('MCP counts every method; REST counts only the write share', () => {
   assert.ok(Math.abs(limitedShareOfMix('rest') - 0.15) < 1e-9);
 });
 
-test('the harness\'s OWN defaults are refused on MCP — the guard that matters', () => {
-  // 20 rps / 5 users = 4 rps/user against a 2 rps/user ceiling. Half the run
-  // would 429 and the percentiles would describe the guardrail. This must fail.
-  const r = checkRateHeadroom({ surface: 'mcp', rps: 20, users: 5 });
+test('an MCP rate over the per-token ceiling is refused — the guard that matters', () => {
+  // 50 rps / 5 users = 10 rps/user against a 5 rps/user ceiling (300/min). Half
+  // the run would 429 and the percentiles would describe the guardrail.
+  const r = checkRateHeadroom({ surface: 'mcp', rps: 50, users: 5 });
   assert.equal(r.ok, false);
   assert.equal(r.requiredUsers, 10);
   assert.match(r.error, /needs at least 10 users/);
   // Both escape routes, asserted separately so adding a third does not break it.
   assert.match(r.error, /Raise --users to 10/);
-  assert.match(r.error, /lower --rps to 10/);
+  assert.match(r.error, /lower --rps to 25/);
 });
 
 test('the same settings are fine on REST, because reads are ungated', () => {
-  // Only 15% of 20 rps is limited = 3 rps, i.e. 0.6 rps/user over 5 users.
-  const r = checkRateHeadroom({ surface: 'rest', rps: 20, users: 5 });
+  // Only 15% of 50 rps is limited = 7.5 rps, i.e. 1.5 rps/user over 5 users.
+  const r = checkRateHeadroom({ surface: 'rest', rps: 50, users: 5 });
   assert.equal(r.ok, true);
   assert.equal(r.requiredUsers, 2);
 });
 
 test('a raised per-user ceiling reduces the users needed', () => {
-  // The real ceiling is lorekit_get_limit(user,'requests_per_minute'); 120 is
+  // The real ceiling is lorekit_get_limit(user,'requests_per_minute'); 300 is
   // only the default and a user_limits row can raise it.
   const r = checkRateHeadroom({ surface: 'mcp', rps: 20, users: 2, requestsPerMinute: 600 });
   assert.equal(r.ok, true, r.error);
@@ -512,8 +512,8 @@ test('a raised per-user ceiling reduces the users needed', () => {
 });
 
 test('stress rates need proportionally many users on MCP', () => {
-  assert.equal(checkRateHeadroom({ surface: 'mcp', rps: 100, users: 1 }).requiredUsers, 50);
-  assert.equal(checkRateHeadroom({ surface: 'mcp', rps: 200, users: 1 }).requiredUsers, 100);
+  assert.equal(checkRateHeadroom({ surface: 'mcp', rps: 100, users: 1 }).requiredUsers, 20);
+  assert.equal(checkRateHeadroom({ surface: 'mcp', rps: 200, users: 1 }).requiredUsers, 40);
 });
 
 // ── ramp / stress ────────────────────────────────────────────────────────────
@@ -580,19 +580,19 @@ test('REST results with no explicit outcome behave exactly as before', () => {
  */
 
 test('the refusal names --max-rps on a ramp, not --rps', () => {
-  // BUG 1. The guard checked the CEILING (160) and correctly demanded 80 users,
+  // BUG 1. The guard checked the CEILING (160) and correctly demanded 80 users (32 today),
   // then advised "lower --rps to 10" — advice that cannot work, because the
   // ladder would still climb to --max-rps and fail again at the same rung.
   const r = checkRateHeadroom({ surface: 'mcp', rps: 160, users: 5, rateFlag: '--max-rps' });
   assert.equal(r.ok, false);
-  assert.equal(r.requiredUsers, 80);
-  assert.match(r.error, /lower --max-rps to 10/);
+  assert.equal(r.requiredUsers, 32);
+  assert.match(r.error, /lower --max-rps to 25/);
   assert.ok(!/lower --rps/.test(r.error), 'must not advise the flag that was not binding');
 });
 
 test('the refusal still names --rps when there is no ramp', () => {
-  const r = checkRateHeadroom({ surface: 'mcp', rps: 20, users: 5 });
-  assert.match(r.error, /lower --rps to 10/);
+  const r = checkRateHeadroom({ surface: 'mcp', rps: 50, users: 5 });
+  assert.match(r.error, /lower --rps to 25/);
 });
 
 test('the refusal offers `--users auto` as the other way out', () => {
@@ -600,9 +600,9 @@ test('the refusal offers `--users auto` as the other way out', () => {
 });
 
 test('maxRpsForUsers is the inverse of the guard', () => {
-  // On mcp it is simply users x 2 at the default ceiling.
-  assert.equal(maxRpsForUsers({ surface: 'mcp', users: 5 }), 10);
-  assert.equal(maxRpsForUsers({ surface: 'mcp', users: 80 }), 160);
+  // On mcp it is simply users x 5 at the default ceiling.
+  assert.equal(maxRpsForUsers({ surface: 'mcp', users: 5 }), 25);
+  assert.equal(maxRpsForUsers({ surface: 'mcp', users: 80 }), 400);
   // Whatever it returns must PASS the guard, and one more must fail it.
   for (const users of [1, 5, 17, 80]) {
     const max = maxRpsForUsers({ surface: 'mcp', users });
@@ -612,17 +612,17 @@ test('maxRpsForUsers is the inverse of the guard', () => {
 });
 
 test('rest sustains far more per user, because only writes are gated', () => {
-  // 15% write share, so 5 users x 2 rps / 0.15.
-  assert.equal(maxRpsForUsers({ surface: 'rest', users: 5 }), 66);
+  // 15% write share, so 5 users x 5 rps / 0.15.
+  assert.equal(maxRpsForUsers({ surface: 'rest', users: 5 }), 166);
 });
 
 test('--users auto derives the minimum the PEAK rate needs', () => {
   // BUG 2. `users: 5` + `max_rps: 160` + surface mcp was the workflow's default
   // combination and could never run. `auto` makes that dispatch valid.
-  assert.deepEqual(resolveUsers({ users: 'auto', surface: 'mcp', peakRps: 160 }), { ok: true, auto: true, users: 80 });
-  assert.deepEqual(resolveUsers({ users: 'auto', surface: 'mcp', peakRps: 20 }), { ok: true, auto: true, users: 10 });
+  assert.deepEqual(resolveUsers({ users: 'auto', surface: 'mcp', peakRps: 160 }), { ok: true, auto: true, users: 32 });
+  assert.deepEqual(resolveUsers({ users: 'auto', surface: 'mcp', peakRps: 20 }), { ok: true, auto: true, users: 4 });
   // rest needs far fewer for the same rate.
-  assert.equal(resolveUsers({ users: 'auto', surface: 'rest', peakRps: 160 }).users, 12);
+  assert.equal(resolveUsers({ users: 'auto', surface: 'rest', peakRps: 160 }).users, 5);
 });
 
 test('whatever auto picks, the guard accepts it — that is the point', () => {

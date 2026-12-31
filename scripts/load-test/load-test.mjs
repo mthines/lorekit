@@ -14,7 +14,7 @@
  *   rest + token  the CLI in remote mode — `lk_*` takes a different branch of
  *                 `resolveRestAuth`, reached via a DB lookup on `api_tokens`.
  *                 Since 00133 every request on this arm ALSO counts against the
- *                 per-token limit (240/min by default), which `checkRateHeadroom`
+ *                 per-token limit (300/min by default), which `checkRateHeadroom`
  *                 does not model yet
  *   mcp  + token  AGENTS — its own handlers (mcp/tools.ts), its own auth span
  *                 (`lorekit.mcp.auth`, which `lorekit.rest.auth` is NOT), and it
@@ -24,9 +24,9 @@
  * them. A transport or auth finding does not.
  *
  * THE CONSTRAINT THAT SHAPES THE MCP ARM
- * MCP checks the rate limit on every method — 120/min/user = 2 rps — so rate is
- * bought with USERS, not with a bigger number. 20 rps needs 10 users; 100 needs
- * 50. `checkRateHeadroom` REFUSES a configuration that cannot fit, because a run
+ * MCP checks the rate limit on every method — 300/min per token = 5 rps, one
+ * token per user — so rate is bought with USERS, not with a bigger number.
+ * 20 rps needs 4 users; 100 needs 20. `checkRateHeadroom` REFUSES a configuration that cannot fit, because a run
  * that silently measures its own throttling produces a number that looks usable.
  * Full reasoning in docs/benchmarking.md.
  *
@@ -518,9 +518,9 @@ LoreKit load test — open-loop REST driver with SQL attribution.
                                   typed in full.
   --rps <n>          arrival rate                     (default 20)
   --duration <s>     drive duration in seconds        (default 60)
-  --users <n|auto>   provisioned users; each gets its own 120 rpm budget (5).
+  --users <n|auto>   provisioned users; each gets its own 300 rpm budget (5).
                      "auto" derives the minimum the peak rate needs — on mcp
-                     that is rps/2, and every user costs a seed phase
+                     that is rps/5, and every user costs a seed phase
   --seed <n>         lore rows seeded per user        (default 50)
   --surface <s>      rest | mcp                        (default rest)
                      rest = dashboard/CLI path, mcp = the AGENT path
@@ -603,7 +603,7 @@ if (usersResult.auto) {
 }
 
 // REFUSE a configuration the rate limiter would decide. MCP checks the limit on
-// every method (2 rps/user at the 120/min default), so 20 rps across 5 users is
+// every method (5 rps/user at the 300/min default), so 50 rps across 5 users is
 // 2x over on that surface: half the run would 429 and the percentiles would
 // describe the guardrail, not the service. A load test that silently measures
 // its own throttling is worse than none, because the number looks usable.

@@ -13,6 +13,7 @@ import {
   Archive,
   Server,
   Repeat,
+  Gauge,
   type LucideIcon,
 } from 'lucide-react';
 import type { SectionNavItem } from '@/components/ui/SectionNav';
@@ -50,6 +51,7 @@ export const DOCS_SECTIONS: readonly DocsSection[] = [
   { id: 'deep-links', label: 'Deep links', icon: Link2, summary: 'Shareable dashboard URLs for scopes, memories, and filters' },
   { id: 'grooming', label: 'Retention policies', icon: Archive, summary: 'Automatically archive stale lore — reviewed or nightly' },
   { id: 'self-improving-workflows', label: 'Self-improving workflows', icon: Repeat, summary: 'Make a skill read its lessons each run and write a retrospective' },
+  { id: 'limits', label: 'Rate limits', icon: Gauge, summary: 'Request limits, when they reset, and what a 429 looks like' },
 ];
 
 /** URL slugs / MDX filename stems, in reading order. */

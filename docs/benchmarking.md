@@ -139,8 +139,8 @@ SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… SUPABASE_ANON_KEY=… \
   node scripts/load-test/load-test.mjs --target preview --rps 20 --duration 120 --users 5
 
 # The AGENT path (MCP + lk_ token). Note the users: MCP gates every method at
-# 2 rps/user, so 20 rps needs 10 — the script refuses fewer.
-  … node scripts/load-test/load-test.mjs --target preview --surface mcp --rps 20 --users 10
+# 5 rps/user, so 50 rps needs 10 — the script refuses fewer.
+  … node scripts/load-test/load-test.mjs --target preview --surface mcp --rps 50 --users 10
 
 # The CLI's remote path (REST + lk_ token — the api_key tier):
   … node scripts/load-test/load-test.mjs --target preview --surface rest --auth token
@@ -154,7 +154,7 @@ SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… SUPABASE_ANON_KEY=… \
 | `--target <preview\|production>` | **none** | Required. `production` must be typed in full |
 | `--rps <n>` | `20` | arrival rate |
 | `--duration <s>` | `60` | drive duration |
-| `--users <n\|auto>` | `5` | provisioned users, each with its own 120 rpm budget. `auto` derives the minimum the **peak** rate needs |
+| `--users <n\|auto>` | `5` | provisioned users, each with its own 300 rpm budget. `auto` derives the minimum the **peak** rate needs |
 | `--seed <n>` | `50` | lore rows seeded per user, so reads return rows |
 | `--surface <rest\|mcp>` | `rest` | `rest` = dashboard/CLI path, `mcp` = the **agent** path |
 | `--auth <jwt\|token>` | per surface | `mcp`→`token`, `rest`→`jwt`. `rest`+`token` is the CLI's remote path |
@@ -304,7 +304,7 @@ Recorded so they are not rediscovered the hard way.
 The limit is **already per-user**: `rate_limit_counters` is keyed
 `(user_id, window_start)` and the ceiling comes from
 `lorekit_get_limit(p_user_id, 'requests_per_minute')`. So **N seeded users give
-N × 120 req/min** with no code change.
+N × 600 req/min** (N × 300 with one API token per user) with no code change.
 
 Coverage is asymmetric, and this is what a load test has to work around:
 
@@ -370,16 +370,15 @@ runs, which is the plain load test.
 
 MCP checks the limit on **every** method; REST checks it in only `create.ts` and
 `purge.ts`, so on REST only the write share of the mix is gated and reads are
-ungated. At the 120/min default that is **2 rps per user** — so on MCP the
-harness's own defaults (20 rps across 5 users) are **2x over**, and half such a
-run would 429.
+ungated. At the 300/min per-token default that is **5 rps per user** — so on MCP
+50 rps across 5 users is **2x over**, and half such a run would 429.
 
 `checkRateHeadroom` therefore **fails the run** and names the users required:
 
 ```
-✗ mcp rate-limits every method, so 20 rps needs at least 10 users at
-  120 req/min/user (20.0 limited rps ÷ 2.00 per user) — got 5.
-  Raise --users to 10, or lower --rps to 10.
+✗ mcp rate-limits every method, so 50 rps needs at least 10 users at
+  300 req/min/user (50.0 limited rps ÷ 5.00 per user) — got 5.
+  Raise --users to 10 (or pass --users auto), or lower --rps to 25.
 ```
 
 A load test that silently measures its own throttling is worse than no load
@@ -396,10 +395,10 @@ A default combination that cannot run is a bad default, not operator error.
 
 `auto` is opt-in rather than the silent behaviour because **the cost is real and
 invisible**: user count drives the SEED phase, which already dominated wall clock
-at 5 users. On MCP, 160 rps means 80 users, and seeding 80 users is tens of
+at 5 users. On MCP, 160 rps means 32 users, and seeding 32 users takes
 minutes before a single measurement. The script prints what it picked and warns
 above 20. `maxRpsForUsers` is the inverse if you would rather pick the users and
-derive the ceiling: on MCP it is simply `users x 2`.
+derive the ceiling: on MCP it is simply `users x 5`.
 
 ### Scaling users, not limits
 
@@ -492,6 +491,6 @@ ingest quota. Worth having, as a deliberate and approved occasional thing.
 | Question | State |
 |---|---|
 | Apply the `(user_id) where archived_at is null` partial index? | Recommended by the sweep, deliberately not bundled with the profiling PR. Re-run the sweep afterwards and confirm `db.plan.node_type` flips to `Index Only Scan` before moving the cap. |
-| Should REST reads be rate limited? | The PER-USER limit: MCP gates every method; REST gates only `create.ts` and the purge handlers, and whether that asymmetry is intended still needs a decision. Since 00133 a REST request made with an API token is also counted against the per-token limit (240/min, 5,000/day by default, [limits.md](./limits.md#per-token-limits)), which `checkRateHeadroom` does not model: a REST + token run above ~4 requests/s per user passes the check and then measures 429s. |
+| Should REST reads be rate limited? | The PER-USER limit: MCP gates every method; REST gates only `create.ts` and the purge handlers, and whether that asymmetry is intended still needs a decision. Since 00133 a REST request made with an API token is also counted against the per-token limit (300/min, 10,000/day by default, [limits.md](./limits.md#per-token-limits)), which `checkRateHeadroom` does not model: a REST + token run above 5 requests/s per user passes the check and then measures 429s. |
 | How are the sweep's gauges read back? | Ingest returns 2xx and the traces are queryable through `/api/spans`; the query path for metrics has not been found. Until it is, gauge exports are ingest-confirmed only. |
 | Has `migrations.test.sql` ever run? | Its `PROF-*` assertions have not — `supabase start` needs Docker, which cloud sandboxes lack. CI's `Integration smoke` job is the first place they execute. |

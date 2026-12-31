@@ -475,23 +475,28 @@ export function limitedShareOfMix(surface, mix = DEFAULT_MIX) {
 }
 
 /**
+ * The ceiling one seeded user can drive on the free plan: the lower of the
+ * per-user limit (600/min) and the per-token limit (300/min, 00137), because a
+ * token run mints one token per user. Conservative for a JWT run.
+ */
+export const DEFAULT_REQUESTS_PER_MINUTE = 300;
+
+/**
  * Does this configuration have the headroom to drive the requested rate without
  * the rate limiter deciding the result?
  *
  * WHY THIS IS A HARD GUARD AND NOT A WARNING
- * The harness's own defaults (20 rps across 5 users) are 4 rps/user, and the
- * default ceiling is 120 req/min = 2 rps/user. On MCP that is 2x over: half the
- * run would 429 and the percentiles would describe the guardrail, not the
+ * The default ceiling is 300 req/min = 5 rps/user. A run at twice that rate on
+ * MCP would see half its requests 429 and the percentiles would describe the guardrail, not the
  * service. A load test that silently measures its own throttling is worse than
  * no load test, because the number looks usable.
  *
  * Returns the users actually required so the caller can print a fix rather than
  * a complaint. `requestsPerMinute` is a parameter because the real ceiling is
- * `lorekit_get_limit(user_id, 'requests_per_minute')` and a `user_limits` row
- * can raise it — 120 is only the default.
+ * `lorekit_get_limit` and a `user_limits` row can raise it.
  */
 export function checkRateHeadroom({
-  surface, rps, users, mix = DEFAULT_MIX, requestsPerMinute = 120,
+  surface, rps, users, mix = DEFAULT_MIX, requestsPerMinute = DEFAULT_REQUESTS_PER_MINUTE,
   // Which flag actually carried `rps`. On a ramp the binding constraint is the
   // CEILING, not the starting rate, so advising "lower --rps" is advice that
   // cannot work: the ladder would still climb to --max-rps and fail again. Run
@@ -523,12 +528,12 @@ export function checkRateHeadroom({
  * The highest arrival rate `users` can offer without the rate limiter deciding
  * the result — the inverse of `checkRateHeadroom`.
  *
- * On MCP this is simply `users x 2` at the default ceiling, which is worth
- * internalising before designing a run: a 160 rps ladder needs 80 users, and
- * seeding 80 users is tens of minutes of setup before any measurement happens.
+ * On MCP this is simply `users x 5` at the default ceiling, which is worth
+ * internalising before designing a run: a 160 rps ladder needs 32 users, and
+ * seeding 32 users is tens of minutes of setup before any measurement happens.
  * Rate on that surface is bought with provisioning time, not with a bigger flag.
  */
-export function maxRpsForUsers({ surface, users, mix = DEFAULT_MIX, requestsPerMinute = 120 }) {
+export function maxRpsForUsers({ surface, users, mix = DEFAULT_MIX, requestsPerMinute = DEFAULT_REQUESTS_PER_MINUTE }) {
   const share = limitedShareOfMix(surface, mix);
   const perUserCeiling = requestsPerMinute / 60;
   if (share === 0) return Infinity;
@@ -548,7 +553,7 @@ export function maxRpsForUsers({ surface, users, mix = DEFAULT_MIX, requestsPerM
  * invisible: user count drives the SEED phase, which already dominated wall
  * clock at 5 users. The caller gets told what it picked and what that implies.
  */
-export function resolveUsers({ users, surface, peakRps, mix = DEFAULT_MIX, requestsPerMinute = 120 }) {
+export function resolveUsers({ users, surface, peakRps, mix = DEFAULT_MIX, requestsPerMinute = DEFAULT_REQUESTS_PER_MINUTE }) {
   const raw = String(users ?? '').trim().toLowerCase();
   if (raw !== 'auto') {
     if (!/^\d+$/.test(raw) || Number(raw) <= 0) {

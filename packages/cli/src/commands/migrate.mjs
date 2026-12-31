@@ -363,7 +363,7 @@ export async function migrate(args, options = {}) {
     status('warn', 'skipped', `${skipped} archived or expired entr${skipped === 1 ? 'y' : 'ies'} — not representable remotely`);
   }
 
-  // Stay under the hosted 120 req/min ceiling proactively, and survive a 429
+  // Stay under the hosted per-minute ceiling proactively, and survive a 429
   // reactively. Both are no-ops for a local destination, which issues no
   // requests at all — `pace()` never fills its window and `withRetry` never
   // sees a rate-limited result.
