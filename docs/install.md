@@ -92,7 +92,7 @@ and your own dashboard's requests are blocked. The Dash0/OTel vars are
 optional telemetry and safe to omit.
 
 > `GITHUB_WEBHOOK_SECRET` is **not required** — webhook secrets are now
-> per-repository and generated from the dashboard (Step 10). The env var is
+> per-repository and registered by the operator in SQL (Step 10). The env var is
 > a legacy fallback only, for deployments that pre-date per-repo secrets; set
 > it (`GITHUB_WEBHOOK_SECRET=$(openssl rand -hex 32)`) only if you need that
 > compatibility path.
