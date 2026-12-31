@@ -1089,9 +1089,10 @@ known('unknown-arguments-ignored', 'an unknown tool argument is refused, not ign
 known('rate-limit-response-has-null-id', 'a 429 echoes the request id', async () => {
   // The auth-failure path peeks the id precisely because an `id: null` body
   // "can't be matched to the pending tools/call and also hangs" (mcp/index.ts);
-  // the rate-limit path returns exactly that shape. Costs ~150 parallel calls.
+  // the rate-limit path returns exactly that shape. Costs ~350 parallel calls,
+  // above the 300/min per-token limit.
   const burst = await Promise.all(
-    Array.from({ length: 150 }, (_, i) =>
+    Array.from({ length: 350 }, (_, i) =>
       rpc(
         { jsonrpc: '2.0', id: 900_000 + i, method: 'tools/call', params: { name: 'memory.scopes', arguments: {} } },
         { retryOn429: false },
