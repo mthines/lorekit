@@ -31,6 +31,8 @@ export const MemoryWriteSchema = z.object({
   tags: z.array(z.string()).optional().default([]),
   source_agent: z.string().optional(), trigger: z.string().optional(),
   created_at: z.string().optional(), org: z.string().optional(),
+  // 00140: keep this record personal in a scope bound to an org.
+  personal: z.boolean().optional(),
   ttl_days: z.number().int().min(1).max(365).optional(),
   clear_ttl: z.boolean().optional().default(false),
   // Taxonomy — WHAT KIND of memory this is and WHICH HOST owns it. Both are
@@ -951,7 +953,7 @@ export type ReadActivityResponse = z.infer<typeof ReadActivityResponseSchema>;
  */
 export const UpdateMemoryBodySchema = MemoryWriteSchema
   .omit({
-    scope: true, key: true, created_at: true, org: true, cited: true,
+    scope: true, key: true, created_at: true, org: true, personal: true, cited: true,
     origin_repo: true, origin_branch: true, origin_commit: true, origin_pr: true,
     attributes: true, content_type: true, supersedes: true, edit: true,
   }).partial()

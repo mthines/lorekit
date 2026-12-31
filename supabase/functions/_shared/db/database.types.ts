@@ -449,6 +449,7 @@ export type Database = {
           created_by: string | null
           id: string
           org_id: string
+          personal_prefixes: string[]
           scope: string
         }
         Insert: {
@@ -456,6 +457,7 @@ export type Database = {
           created_by?: string | null
           id?: string
           org_id: string
+          personal_prefixes?: string[]
           scope: string
         }
         Update: {
@@ -463,6 +465,7 @@ export type Database = {
           created_by?: string | null
           id?: string
           org_id?: string
+          personal_prefixes?: string[]
           scope?: string
         }
         Relationships: [
@@ -1468,6 +1471,7 @@ export type Database = {
           p_key_org_ids?: string[]
           p_key_scopes?: string[]
           p_org_slug?: string
+          p_personal?: boolean
           p_origin_branch?: string
           p_origin_commit?: string
           p_origin_pr?: number

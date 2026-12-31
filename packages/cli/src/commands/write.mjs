@@ -250,6 +250,11 @@ export async function write(args) {
   const reportedTtlSource = clearTtl ? 'none' : ttlSource;
 
   const orgSlug = typeof args.org === 'string' ? args.org : undefined;
+  const personal = args.personal === true;
+  if (personal && orgSlug) {
+    err(`${c.red('Error:')} --personal and --org name two different places. Use one.`);
+    return 2;
+  }
 
   // Split on commas like `--tags`, so there is one list-flag convention. The
   // refs themselves are NOT parsed here: `scope::key` splits on the first `::`
@@ -410,6 +415,7 @@ export async function write(args) {
     ...(supersedes ? { supersedes } : {}),
     ...(expectedVersion !== undefined ? { expected_version: expectedVersion } : {}),
     ...(isEdit ? { edit: true } : {}),
+    ...(personal ? { personal: true } : {}),
     ...origin,
   };
 
@@ -458,6 +464,14 @@ export async function write(args) {
     return { exitCode: 1, 'lorekit.cli.write.store': storeName, 'lorekit.cli.write.edit': true, 'lorekit.cli.write.edit_unsupported': true };
   }
 
+  // A server that predates 00140 drops `personal` and routes by the binding, so
+  // an answer without a destination means the record may be in the org.
+  if (result.personal === false) {
+    err(`${c.red('Error:')} the remote store does not support --personal: it wrote ${scope}::${key} where the scope's binding sends it.`);
+    err(`Upgrade the server, then check the memory with ${c.cyan(`lorekit show ${scope}::${key}`)}.`);
+    return { exitCode: 1, 'lorekit.cli.write.store': storeName };
+  }
+
   if (args.json) {
     log(JSON.stringify({
       scope,
@@ -466,6 +480,7 @@ export async function write(args) {
       inserted,
       version,
       edit: isEdit,
+      ...(result.org !== undefined ? { org: result.org } : {}),
       seen_count: result.seen_count ?? result.entry?.seen_count ?? null,
       value: String(value),
       tags,
@@ -482,6 +497,7 @@ export async function write(args) {
     log(`  ${c.dim('store')}  ${storeName}`);
     log(`  ${c.dim('scope')}  ${scope}`);
     log(`  ${c.dim('key')}    ${key}`);
+    if (result.org !== undefined) log(`  ${c.dim('saved to')} ${result.org === null ? 'personal' : `org ${result.org}`}`);
     if (tags.length) log(`  ${c.dim('tags')}   ${tags.join(', ')}`);
     if (version != null) log(`  ${c.dim('version')} ${version}`);
     // Name the source. A TTL the caller typed needs no explanation; one that came

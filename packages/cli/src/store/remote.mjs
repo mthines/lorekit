@@ -387,7 +387,7 @@ class RemoteStore {
     const {
       scope, key, value, tags, source_agent, trigger, kind, host, org, ttl_days, clear_ttl, created_at,
       cited, origin_repo, origin_branch, origin_commit, origin_pr,
-      attributes, content_type, supersedes, expected_version, edit,
+      attributes, content_type, supersedes, expected_version, edit, personal,
     } = args;
     const body = { scope, key, value };
     if (tags !== undefined) body.tags = tags;
@@ -424,6 +424,8 @@ class RemoteStore {
     // exact request it was before. The server keeps seen_count and answers a
     // key with no live memory with 404 `not_found`.
     if (edit) body.edit = true;
+    // 00140: keep this record out of the org its scope is bound to.
+    if (personal) body.personal = true;
     const res = await this._rest('/memories', { method: 'POST', body });
     // `httpStatus` and `retryAfter` are passed through so a caller can tell the
     // two 429s apart and honour the server's own backoff. They are DIFFERENT
@@ -459,6 +461,11 @@ class RemoteStore {
       // `edit: true`). Only reported for an edit request; an older server
       // ignores the flag, which reads here as `false`.
       ...(edit && res.ok ? { edit: res.data?.edit === true } : {}),
+      // Where the record landed: the org's slug, or null for personal. Absent from a
+      // server that predates 00140, which also ignores `personal`.
+      ...(res.ok && res.data?.org !== undefined ? { org: res.data.org?.slug ?? null } : {}),
+      // Reported only when a personal write was not acknowledged as one.
+      ...(personal && res.ok && res.data?.org !== null ? { personal: false } : {}),
     };
   }
 

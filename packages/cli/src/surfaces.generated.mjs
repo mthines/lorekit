@@ -122,7 +122,11 @@ export const MCP_TOOL_DEFS = [
         },
         "org": {
           "type": "string",
-          "description": "Org slug to write under (org-owned write). Omit for a personal memory. You must be a write-capable member (member/admin/owner, not viewer) of the org, verified server-side — supplying an org slug you are not authorized for is rejected."
+          "description": "Org slug to write under (org-owned write). Omit to let the scope decide: a scope bound to an org saves there (unless its personal key prefix or `personal` says otherwise), any other scope saves to your personal memories. The response names where it landed in `org`. You must be a write-capable member (member/admin/owner, not viewer) of the org, verified server-side — supplying an org slug you are not authorized for is rejected."
+        },
+        "personal": {
+          "type": "boolean",
+          "description": "When true, save to your personal memories even when the scope is bound to an org. Cannot be combined with `org`."
         },
         "ttl_days": {
           "type": "integer",
