@@ -11,7 +11,27 @@ import {
   narrowByKeyScope,
   orgAllowedByKey,
   scopeAllowedByKey,
+  groomScopeAllowedByKey,
 } from './api-key.ts';
+
+describe('groomScopeAllowedByKey', () => {
+  it('refuses a scope-limited key a `global` run, which reaches every scope', () => {
+    expect(groomScopeAllowedByKey(['global'], 'global')).toBe(false);
+    expect(groomScopeAllowedByKey([], 'global')).toBe(true);
+  });
+
+  it('lets a key run a repo only when it covers every branch the run reaches', () => {
+    expect(groomScopeAllowedByKey(['repo::o/r'], 'repo::o/r')).toBe(false);
+    expect(groomScopeAllowedByKey(['repo::o/r', 'branch::o/r::feat*'], 'repo::o/r')).toBe(false);
+    expect(groomScopeAllowedByKey(['repo::o/r', 'branch::o/r::*'], 'repo::o/r')).toBe(true);
+    expect(groomScopeAllowedByKey(['branch::o/r::*'], 'repo::o/r')).toBe(false);
+  });
+
+  it('otherwise follows the allowlist', () => {
+    expect(groomScopeAllowedByKey(['project::x'], 'project::x')).toBe(true);
+    expect(groomScopeAllowedByKey(['project::x'], 'project::y')).toBe(false);
+  });
+});
 
 describe('scopeAllowedByKey', () => {
   it('does not honour a MID-TOKEN wildcard as a prefix', () => {
@@ -110,6 +130,17 @@ describe('narrowByKeyScope', () => {
 describe('keyScopeDeniedMessage / KeyScopeDeniedError', () => {
   it('names the offending scope in the message', () => {
     expect(keyScopeDeniedMessage('repo::other/b')).toContain('"repo::other/b"');
+  });
+
+  it('names the branch pattern a refused `repo::` grooming run needs', () => {
+    expect(keyScopeDeniedMessage('repo::o/r')).toContain('"branch::o/r::*"');
+    expect(keyScopeDeniedMessage('project::x')).not.toContain('branch::');
+  });
+
+  it('does not tell a refused `global` grooming run to widen the list', () => {
+    const message = keyScopeDeniedMessage('global');
+    expect(message).toContain('needs a key with no scope list');
+    expect(message).not.toContain('widen');
   });
 
   it('KeyScopeDeniedError carries the scope and the canonical message', () => {

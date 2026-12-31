@@ -864,9 +864,9 @@ Addresses a memory the same three ways ${c.cyan('write')} / ${c.cyan('show')} do
 the same precedence (remote when usable, else local; ${c.cyan('--remote')} / ${c.cyan('--local')} force it).
 
 ${c.bold('Scoped API tokens')}
-Server-side this is scope-authorized: a token restricted to a scope may archive
-every writer's row in that scope, while an unscoped token may only archive its
-own. A no-match is reported as not-found rather than a silent success.
+Server-side this reaches your own records and the records of orgs your role
+allows; a token's scope list only narrows that. A no-match is reported as
+not-found rather than a silent success.
 
 ${c.bold('Options')}
       --scope <scope>     Name the scope explicitly
@@ -885,9 +885,9 @@ Without ${c.cyan('--force')} this is exactly ${c.cyan('lorekit archive')} — th
 restorable. With ${c.cyan('--force')} the row is gone and no restore can bring it back.
 
 ${c.bold('Scoped API tokens')}
-Same scope authorization as ${c.cyan('archive')}: a scope-restricted token may act on any
-writer's row within its scopes, an unscoped one only on its own, and a 0-row
-result is reported as not-found rather than as success.
+Same reach as ${c.cyan('archive')}: your own records and your orgs' records (${c.cyan('--force')}
+on an org record needs admin or owner), narrowed by the token's scope list. A
+0-row result is reported as not-found rather than as success.
 
 ${c.bold('Options')}
       --force             Hard-delete instead of archiving. Unrecoverable

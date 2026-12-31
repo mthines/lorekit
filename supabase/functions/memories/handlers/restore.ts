@@ -44,10 +44,9 @@ export async function handleRestore(
   const tracedDb = createTracedClient(db, span);
   span.setAttributes({ 'lorekit.operation': 'memories.restore' });
 
-  // The scope+key (body) form routes through the restore_memory RPC (00072), so
-  // a scoped key restores any writer's row within its allowlist — symmetric with
-  // memory.delete / memory.archive — and `existed` distinguishes 403 (present,
-  // not this token's to restore) from 404. The `/:id` form has no scope+key for
+  // The scope+key (body) form routes through the restore_memory RPC (00072),
+  // symmetric with memory.delete / memory.archive: `existed` distinguishes 403
+  // (present, not this caller's to restore) from 404. The `/:id` form has no scope+key for
   // the RPC's natural key, so it stays a direct own-row update below.
   if (!params.id) {
     const validated = await validateBody(req, RestoreMemoryBodySchema, cors);

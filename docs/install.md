@@ -92,7 +92,7 @@ and your own dashboard's requests are blocked. The Dash0/OTel vars are
 optional telemetry and safe to omit.
 
 > `GITHUB_WEBHOOK_SECRET` is **not required** — webhook secrets are now
-> per-repository and generated from the dashboard (Step 10). The env var is
+> per-repository and registered by the operator in SQL (Step 10). The env var is
 > a legacy fallback only, for deployments that pre-date per-repo secrets; set
 > it (`GITHUB_WEBHOOK_SECRET=$(openssl rand -hex 32)`) only if you need that
 > compatibility path.
@@ -239,20 +239,25 @@ For any other MCP-compatible agent, add the endpoint and Bearer token to the age
 
 ## Step 10 — (Optional) Set up the GitHub webhook
 
-To have LoreKit learn from PR review comments automatically. Webhook secrets
-are **per-repository** — generate one for each repo you want to webhook:
+To have LoreKit learn from PR review comments automatically, register the
+[GitHub App](github-app.md), or add a secret per repository by hand:
 
-1. Open the web dashboard → **Lore Explorer → Set up the GitHub webhook**
-2. Under **Webhook secrets**, add the repo (`owner/repo`) and copy the
-   generated secret — it's shown once
-3. Go to that repo on GitHub → Settings → Webhooks → Add webhook
-4. **Payload URL:** `https://<your-project-ref>.supabase.co/functions/v1/mcp/webhooks/github`
-5. **Content type:** `application/json`
-6. **Secret:** the value you copied in step 2
-7. **Events:** Pull request review comments + Pull request reviews
+1. Generate a secret: `openssl rand -hex 32`
+2. Register it in the Supabase SQL editor. Write the repo in lowercase. Only the operator can
+   do this, because a row is trusted for whatever repo it names:
 
-Regenerating a repo's secret from the dashboard only affects that repo —
-other repos' secrets are untouched.
+   ```sql
+   insert into webhook_secrets (user_id, repo, secret)
+   values ('<user id from Authentication → Users>', 'owner/repo', '<secret>');
+   ```
+
+3. Repo → Settings → Webhooks → Add webhook
+4. Payload URL: `https://<your-project-ref>.supabase.co/functions/v1/mcp/webhooks/github`
+5. Content type: `application/json`
+6. Secret: the value from step 1
+7. Events: **Pull request review comments** + **Pull request reviews**
+
+To rotate a secret, set the old row's `active` to `false` and insert a new one.
 
 ---
 

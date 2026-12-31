@@ -669,7 +669,7 @@ class RemoteStore {
 
   // Natural-key RESTORE — un-archive a soft-deleted memory. POST
   // /memories/restore with {scope, key} (supabase/functions/memories/handlers/
-  // restore.ts). Symmetric with archive; scope-authorized server-side (00072).
+  // restore.ts). Symmetric with archive; reach decided server-side (00138).
   async restore({ scope, key } = {}) {
     const res = await this._rest('/memories/restore', { method: 'POST', body: { scope, key } });
     return { ok: res.ok, error: res.error, networkError: res.networkError };

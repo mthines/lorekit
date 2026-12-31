@@ -60,7 +60,7 @@ import { recordMemoryReads } from '../_shared/telemetry/memory-reads.ts';
 import { recordCitations } from '../_shared/telemetry/citations.ts';
 import { resolveGroomConditions } from '../_shared/retention/groom.ts';
 import type { RetentionPolicyRow, GroomRequestInput, GroomConditions } from '../_shared/retention/groom.ts';
-import { scopeAllowedByKey, narrowByKeyScope, KeyScopeDeniedError } from '../_shared/schemas/api-key.ts';
+import { groomScopeAllowedByKey, narrowByKeyScope, KeyScopeDeniedError } from '../_shared/schemas/api-key.ts';
 
 export const MAX_VALUE_BYTES = 65_536;
 export const PURGE_RETENTION_DAYS_DEFAULT = 30;
@@ -845,9 +845,8 @@ export async function toolDelete(
   // (SECURITY DEFINER) — never a raw service-role .delete()/.update(), which
   // would bypass the role/ownership gate since this client bypasses RLS
   // (00046). The RPC resolves the actor, applies the key's scope allowlist and
-  // org tenancy, lets a SCOPED key manage any writer's row within its scopes,
-  // and returns `existed` so a 0-row removal is reported as `not_found` vs
-  // `forbidden` rather than a silent false.
+  // org tenancy and the caller's org role, and returns `existed` so a 0-row
+  // removal is reported as `not_found` vs `forbidden` rather than a silent false.
   const { data, error } = await tracedDb
     .rpc('memory_delete', {
       p_user_id: userId,
@@ -998,10 +997,8 @@ export async function toolArchive(
   params: Params,
   userId: string | null,
   span: Span,
-  // Handed to the memory_delete RPC (p_force=false) so a SCOPED key can archive
-  // any writer's row within the scopes it is scoped to, and so an unscoped key
-  // and a non-service-role caller stay pinned to their own rows — the same
-  // gate memory.delete uses. Routing through the RPC, rather than a raw
+  // Handed to the memory_delete RPC (p_force=false), which applies the key's
+  // scopes and tenancy — the same gate memory.delete uses. Routing through the RPC, rather than a raw
   // service-role .update(), is what keeps that authorization decision in one
   // SECURITY DEFINER place (00046).
   keyScoping?: KeyRestriction,
@@ -1113,9 +1110,8 @@ export async function toolRestore(
   userId: string | null,
   span: Span,
   // Handed to the restore_memory RPC (00072) so restore is symmetric with
-  // archive/delete: a scoped key restores any writer's row within its
-  // allowlist, an unscoped key stays own-rows-only, and the auth decision lives
-  // in one SECURITY DEFINER place rather than a raw service-role .update().
+  // archive/delete and the auth decision lives in one SECURITY DEFINER place
+  // rather than a raw service-role .update().
   keyScoping?: KeyRestriction,
 ) {
   const { scope: rawScope, key } = params;
@@ -1713,7 +1709,7 @@ function toPolicyRow(row: RetentionPolicyDbRow): RetentionPolicyRow {
  * drops it.
  */
 function assertScopeAllowed(restriction: KeyRestriction | undefined, scope: string): void {
-  if (restriction && restriction.scopes.length > 0 && !scopeAllowedByKey(restriction.scopes, scope)) {
+  if (restriction && !groomScopeAllowedByKey(restriction.scopes, scope)) {
     throw new KeyScopeDeniedError(scope);
   }
 }

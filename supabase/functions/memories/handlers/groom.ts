@@ -11,7 +11,7 @@ import { GroomRequestSchema } from '../../_shared/schemas/retention.ts';
 import { resolveGroomConditions } from '../../_shared/retention/groom.ts';
 import type { RetentionPolicyRow, GroomRequestInput, GroomConditions } from '../../_shared/retention/groom.ts';
 import type { DbClient } from '../../_shared/api/auth.ts';
-import { scopeAllowedByKey, keyScopeDeniedMessage } from '../../_shared/schemas/api-key.ts';
+import { groomScopeAllowedByKey, keyScopeDeniedMessage } from '../../_shared/schemas/api-key.ts';
 
 /**
  * `POST /groom/preview` and `POST /groom/run` — the REST twins of the MCP
@@ -95,7 +95,7 @@ async function resolveConditions(
   const conditions = resolveGroomConditions(request, policy);
 
   const restriction = keyRestriction(auth);
-  if (restriction && restriction.scopes.length > 0 && !scopeAllowedByKey(restriction.scopes, conditions.scope)) {
+  if (restriction && !groomScopeAllowedByKey(restriction.scopes, conditions.scope)) {
     span.setAttributes({ 'authz.result': 'denied', 'authz.reason': 'key_scope_denied' });
     return { error: forbidden(keyScopeDeniedMessage(conditions.scope), cors) };
   }

@@ -8,7 +8,7 @@ import { createTracedClient } from '../../_shared/telemetry/otel.ts';
 import type { Span } from '../../_shared/telemetry/otel.ts';
 import { PolicyCreateBodySchema, PolicyUpdateBodySchema } from '../../_shared/schemas/retention.ts';
 import type { DbClient } from '../../_shared/api/auth.ts';
-import { scopeAllowedByKey, narrowByKeyScope, keyScopeDeniedMessage } from '../../_shared/schemas/api-key.ts';
+import { groomScopeAllowedByKey, narrowByKeyScope, keyScopeDeniedMessage } from '../../_shared/schemas/api-key.ts';
 
 /**
  * `retention_policies` REST resource: `GET/POST /policies`,
@@ -24,7 +24,7 @@ import { scopeAllowedByKey, narrowByKeyScope, keyScopeDeniedMessage } from '../.
  * the scope it resolves — `create` its target scope, `update`/`delete` the
  * pre-fetched STORED scope, `list` narrows its results — mirroring the MCP
  * `policy.*` tools' `assertScopeAllowed` gate via the SAME shared predicate
- * (`scopeAllowedByKey`/`narrowByKeyScope`), so a scope-restricted `lk_*` token
+ * (`groomScopeAllowedByKey`/`narrowByKeyScope`), so a scope-restricted `lk_*` token
  * is refused/narrowed identically on both surfaces.
  */
 function requireUserId(auth: AuthContext, cors: Record<string, string>): string | Response {
@@ -126,7 +126,7 @@ export async function handlePolicyCreate(
   span.setAttributes({ 'lorekit.scope': body.scope, 'lorekit.policy.mode': body.mode });
 
   const restriction = keyRestriction(auth);
-  if (restriction && restriction.scopes.length > 0 && !scopeAllowedByKey(restriction.scopes, body.scope)) {
+  if (restriction && !groomScopeAllowedByKey(restriction.scopes, body.scope)) {
     span.setAttributes({ 'authz.result': 'denied', 'authz.reason': 'key_scope_denied' });
     return forbidden(keyScopeDeniedMessage(body.scope), cors);
   }
@@ -199,7 +199,7 @@ export async function handlePolicyUpdate(
   const existing = await findPolicyRow(db, span, userId, params.id);
   if (existing) {
     const restriction = keyRestriction(auth);
-    if (restriction && restriction.scopes.length > 0 && !scopeAllowedByKey(restriction.scopes, existing.scope)) {
+    if (restriction && !groomScopeAllowedByKey(restriction.scopes, existing.scope)) {
       span.setAttributes({ 'authz.result': 'denied', 'authz.reason': 'key_scope_denied' });
       return forbidden(keyScopeDeniedMessage(existing.scope), cors);
     }
@@ -239,7 +239,7 @@ export async function handlePolicyDelete(
   const existing = await findPolicyRow(db, span, userId, params.id);
   if (existing) {
     const restriction = keyRestriction(auth);
-    if (restriction && restriction.scopes.length > 0 && !scopeAllowedByKey(restriction.scopes, existing.scope)) {
+    if (restriction && !groomScopeAllowedByKey(restriction.scopes, existing.scope)) {
       span.setAttributes({ 'authz.result': 'denied', 'authz.reason': 'key_scope_denied' });
       return forbidden(keyScopeDeniedMessage(existing.scope), cors);
     }

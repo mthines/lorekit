@@ -496,9 +496,8 @@ hard-deletes with `--force`, `restore <scope::key>` un-archives. All three addre
 `<scope::key>` / `<scope> <key>` / `--scope`+`--key` way `write`/`list`/`show` do, and pick a store
 with `write`'s precedence [remote when usable else local, forced by `--remote`/`--local`].
 Server-side they map to the hosted `memory.archive`/`memory.delete`/`memory.restore`, which are
-**scope-authorized for an API token by its allowlist** [migrations 00071/00072]: a key scoped to a
-scope may manage every writer's row in it, an unscoped key only its own, and a 0-row result is
-reported as not-found vs forbidden rather than a silent false)
+limited to your own records and the records of orgs your role allows; a token's scope allowlist only
+narrows that, and a 0-row result is reported as not-found vs forbidden rather than a silent false)
 
 ### `purge`/`purge-expired`
 

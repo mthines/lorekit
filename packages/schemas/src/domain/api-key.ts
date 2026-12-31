@@ -159,6 +159,17 @@ export function scopeAllowedByKey(patterns: readonly string[], scope: string | n
 }
 
 /**
+ * May this allowlist groom or save a policy on `scope`, covering all the run reaches (every scope
+ * for `global`, so never a scope-limited key; every `branch::owner/repo::*` too for `repo::`)?
+ */
+export function groomScopeAllowedByKey(patterns: readonly string[], scope: string): boolean {
+  if (patterns.length === 0) return true;
+  if (scope === 'global' || !scopeAllowedByKey(patterns, scope)) return false;
+  // No branch name holds `?`, so only a wildcard over every branch matches it.
+  return !scope.startsWith('repo::') || scopeAllowedByKey(patterns, `branch::${scope.slice(6)}::?`);
+}
+
+/**
  * Does a key with this tenancy reach a row owned by `orgId` (`null` = personal)?
  *
  * The TypeScript twin of `lorekit_api_token_org_allowed` (00068, 00116). A
@@ -212,11 +223,28 @@ export function narrowByKeyScope<T extends { scope: string }>(
  * new caller (the retention/groom gate) phrase the SAME denial instead of
  * drifting to a second wording, per the "one canonical denial message"
  * decision.
+ *
+ * `global` words it differently: listing `global` lets a key use the scope but
+ * not groom it (`groomScopeAllowedByKey`), so "widen it" would be a dead end.
+ *
+ * A `repo::` refusal also names the branch pattern a grooming rule needs, since a key that lists
+ * the repo alone can read and write it and is still refused.
  */
 export function keyScopeDeniedMessage(scope: string): string {
-  return (
+  if (scope === 'global') {
+    return (
+      'This token is not allowed to use the scope "global". It is restricted to specific scopes: '
+      + 'its list must name "global" to read or write it, and a "global" grooming rule needs a key '
+      + 'with no scope list.'
+    );
+  }
+  const message =
     `This token is not allowed to use the scope "${scope}". `
-    + 'It is restricted to specific scopes — widen it in the dashboard under Settings → API keys.'
+    + 'It is restricted to specific scopes — widen it in the dashboard under Settings → API keys.';
+  if (!scope.startsWith('repo::')) return message;
+  return (
+    `${message} A grooming rule on a repo also reaches its branch records, so it needs `
+    + `"branch::${scope.slice(6)}::*" in the list as well.`
   );
 }
 

@@ -8,8 +8,9 @@
 // $TMPDIR/lorekit-pg-harness), applies bare-postgres-bootstrap.sql and every
 // migration that applies without pgvector (00060 is skipped), then runs the
 // section inside a transaction that rolls back. Exit 0 means every ASSERT held.
-// `rollback` instead of a number is atelier's rollback witness for 00137: it
-// applies $ROLLBACK_PLAN over the migration and expects the old `plans` rows.
+// `rollback` instead of a number is atelier's rollback witness for 00138 and
+// 00139: it applies $ROLLBACK_PLAN over them and expects the old functions,
+// grants and policies.
 // With DATABASE_URL set it skips the boot and runs the section against that
 // already-migrated database instead. `rollback` commits SQL, so it refuses that.
 //
@@ -23,8 +24,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 const rollback = process.argv[2] === 'rollback';
-const section = rollback ? '137' : process.argv[2];
-const witnessed = 'supabase/migrations/00137_raise_rate_limits.sql';
+// 139, not 138: without pgvector (see below) no section here can update a memory.
+const section = rollback ? '139' : process.argv[2];
+const witnessed = ['supabase/migrations/00138_caller_checks.sql', 'supabase/migrations/00139_webhook_secret_writes.sql'];
 if (!/^\d+$/.test(section ?? '')) {
   console.error('usage: node supabase/tests/run-migrations-section.mjs <section number>');
   process.exit(2);
@@ -60,15 +62,21 @@ async function loadDeps() {
 
 async function checkRollback(client) {
   const changed = execFileSync('git', ['diff', '--name-only', `origin/main...${process.env.ROLLBACK_HEAD}`, '--', 'supabase/migrations'], { cwd: repo, encoding: 'utf8' }).trim();
-  if (changed !== witnessed) throw new Error(`this rollback witness only supports ${witnessed}; configure one for: ${changed}`);
+  if (changed !== witnessed.join('\n')) throw new Error(`this rollback witness only supports ${witnessed.join(', ')}; configure one for: ${changed}`);
   const apply = (file) => client.query(`begin;\n${stripMeta(fs.readFileSync(path.resolve(repo, file), 'utf8'))}\ncommit;`);
-  const plans = async () => JSON.stringify((await client.query("select to_jsonb(p) - 'updated_at' as row from plans p order by name")).rows);
-  const before = await plans();
-  await apply(witnessed);
-  if ((await plans()) === before) throw new Error('the migration changed no plan row');
+  const applyWitnessed = async () => { for (const file of witnessed) await apply(file); };
+  const schema = async () => JSON.stringify([
+    (await client.query("select oid::regprocedure::text as fn, prosrc, prosecdef, has_function_privilege('anon', oid, 'execute') as anon, has_function_privilege('authenticated', oid, 'execute') as authenticated, has_function_privilege('service_role', oid, 'execute') as service from pg_proc where pronamespace = 'public'::regnamespace order by 1")).rows,
+    (await client.query("select tablename, policyname, cmd, qual, with_check from pg_policies where schemaname = 'public' order by 1, 2")).rows,
+  ]);
+  const before = await schema();
+  await applyWitnessed();
+  const after = await schema();
+  if (after === before) throw new Error('the migrations changed no function, grant or policy');
   await apply(process.env.ROLLBACK_PLAN);
-  if ((await plans()) !== before) throw new Error(`the rollback did not restore the plan rows: ${await plans()}`);
-  await apply(witnessed);
+  if ((await schema()) !== before) throw new Error('the rollback did not restore the functions, grants and policies');
+  await applyWitnessed();
+  if ((await schema()) !== after) throw new Error('re-applying the migrations did not reach the same schema');
 }
 
 async function run(client) {
@@ -95,10 +103,13 @@ try {
       await server.start();
       await server.createDatabase('lk');
       const c = new pg.Client({ host: '127.0.0.1', port, user: 'postgres', password: 'pw', database: 'lk' });
+      c.on('error', () => undefined); // stopping the server after a failure must not hide the reason
       await c.connect();
       await c.query(fs.readFileSync(path.join(repo, 'supabase/tests/bare-postgres-bootstrap.sql'), 'utf8'));
+      // Production grants every new function to the API roles; a rollback restores grants, so match it.
+      if (rollback) await c.query('alter default privileges in schema public grant execute on functions to anon, authenticated, service_role');
       for (const f of fs.readdirSync(path.join(repo, 'supabase/migrations')).filter((x) => x.endsWith('.sql')).sort()) {
-        if (rollback && f >= path.basename(witnessed)) break;
+        if (rollback && f >= path.basename(witnessed[0])) break;
         try { await c.query(stripMeta(fs.readFileSync(path.join(repo, 'supabase/migrations', f), 'utf8'))); }
         catch (e) { console.log(`skipped ${f}: ${String(e.message).split('\n')[0]}`); }
       }

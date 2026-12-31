@@ -9,9 +9,9 @@
 // do (or the explicit `<scope> <key>` / `--scope --key` forms), and pick a store
 // with the same precedence `write` uses (remote when usable, else local; forced
 // by --remote / --local). Server-side these map to the hosted memory.archive /
-// memory.delete / memory.restore operations, which are scope-authorized for an
-// API token by its allowlist (migrations 00071 / 00072): a key scoped to a
-// scope may manage every writer's row in it, an unscoped key only its own.
+// memory.delete / memory.restore operations. They reach the caller's own records
+// and the records of orgs the caller's role allows; a token's scope allowlist
+// only narrows that (migration 00138).
 import { resolveProjectRoot } from '../shared/config.mjs';
 import { loadControl, resolveDenies } from '../shared/control.mjs';
 import { resolveStores, remoteUnavailableReason } from '../shared/stores.mjs';
