@@ -249,6 +249,27 @@ export type Database = {
           },
         ]
       }
+      memory_personal_keys: {
+        Row: {
+          created_at: string
+          key: string
+          scope: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          key: string
+          scope: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          key?: string
+          scope?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       memory_read_daily: {
         Row: {
           count: number
@@ -389,6 +410,7 @@ export type Database = {
           created_by: string | null
           id: string
           org_id: string
+          personal_prefixes: string[]
           scope: string
         }
         Insert: {
@@ -396,6 +418,7 @@ export type Database = {
           created_by?: string | null
           id?: string
           org_id: string
+          personal_prefixes?: string[]
           scope: string
         }
         Update: {
@@ -403,6 +426,7 @@ export type Database = {
           created_by?: string | null
           id?: string
           org_id?: string
+          personal_prefixes?: string[]
           scope?: string
         }
         Relationships: [
@@ -1167,6 +1191,7 @@ export type Database = {
           p_key_org_ids?: string[]
           p_key_scopes?: string[]
           p_org_slug?: string
+          p_personal?: boolean
           p_origin_branch?: string
           p_origin_commit?: string
           p_origin_pr?: number

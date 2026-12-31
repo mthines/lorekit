@@ -254,6 +254,10 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
     try {
       summary = await flush();
     } catch { /* a resync problem never fails the caller's own call */ }
+    return reportSync(res, summary);
+  }
+
+  function reportSync(res, summary) {
     return summary && (summary.synced || summary.conflicts)
       ? { ...res, cache: { ...summary, ...(summary.conflicts ? { conflictsDir } : {}) } }
       : res;
@@ -263,6 +267,12 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
   const unreachable = (res) => res ?? {
     ok: false,
     error: { message: 'LoreKit is unreachable and nothing for this request is cached yet' },
+    networkError: 'offline',
+  };
+
+  const personalNotQueued = {
+    ok: false,
+    error: { message: 'LoreKit is unreachable, and a personal write is not queued offline: retry when it is back' },
     networkError: 'offline',
   };
 
@@ -288,11 +298,22 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
   };
 
   async function removal(name, args) {
+    // An unsent note meant for another place is older than this call, so it goes
+    // first: replayed afterwards, it could bring back what this call removes.
+    const unsent = getQueued(args.scope, args.key);
+    let sent = null;
+    if (unsent && unsent.args.org !== args.org && now() >= openUntil) {
+      try {
+        sent = await exclusive(runFlush);
+      } catch { /* a resync problem never fails the caller's own call */ }
+    }
     const { res, offline } = await viaRemote(() => remote[name](args));
     if (offline) return unreachable(res);
     if (!res.ok) return res;
-    settle(args.scope, args.key);
-    return withSync(res);
+    // Removing one record says nothing about an unsent note meant for another place.
+    const queued = getQueued(args.scope, args.key);
+    if (!queued || queued.args.org === args.org) settle(args.scope, args.key);
+    return sent ? reportSync(res, sent) : withSync(res);
   }
 
   async function enqueue(args) {
@@ -362,8 +383,11 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
       const { res, offline } = await viaRemote(() => remote.write(args));
       if (!offline) {
         if (res.ok) {
-          // The remote has the newest word: an older queued copy of this note is moot.
-          dropQueued(args.scope, args.key);
+          // The remote has the newest word: an older queued copy of this note is
+          // moot, when both were meant for the same place. `res.org` says where
+          // this one landed.
+          const named = getQueued(args.scope, args.key)?.args.org;
+          if (named ? named === (args.org ?? res.org) : !args.org) dropQueued(args.scope, args.key);
           try {
             const prev = cache.getEntry({ scope: args.scope, key: args.key });
             const next = { ...prev, scope: args.scope, key: args.key, updated: new Date().toISOString() };
@@ -377,6 +401,10 @@ export function createCachedStore(remote, { dir, now = Date.now } = {}) {
         }
         return res.ok ? withSync(res) : res;
       }
+
+      // `personal` is never queued: the server must record the choice before
+      // any later call can rely on it, so a write it did not take just fails.
+      if (args.personal) return personalNotQueued;
 
       // Offline: save it here and queue it. The version the cache last saw is
       // what the resync will insist on, so it can never overwrite a newer note.

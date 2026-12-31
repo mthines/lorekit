@@ -209,6 +209,58 @@ test('a note created offline is replayed as a create (expected_version 0)', asyn
   });
 });
 
+test('removing an org record still syncs the unsent note queued under the same key', async () => {
+  const { store, recover } = make();
+  let down = true;
+  await withHosted(() => (down ? 'down' : { body: { version: 1 } }), async (calls) => {
+    await store.write({ scope: SCOPE, key: 'user::a', value: 'mine' });
+    down = false;
+    recover();
+    calls.length = 0;
+    await store.archive({ scope: SCOPE, key: 'user::a', org: 'acme' });
+    assert.equal(calls.find((c) => c.method === 'POST')?.body.value, 'mine');
+  });
+});
+
+test('a personal write during an outage fails and is never sent later', async () => {
+  const { store, recover } = make();
+  let down = true;
+  await withHosted(() => (down ? 'down' : { body: { entries: [] } }), async (calls) => {
+    const res = await store.write({ scope: SCOPE, key: 'a', value: 'mine', personal: true });
+    assert.equal(res.ok, false);
+    assert.match(res.error.message, /not queued/);
+    down = false;
+    recover();
+    calls.length = 0;
+    await store.list({ scope: SCOPE });
+    assert.equal(calls.filter((c) => c.method === 'POST').length, 0);
+  });
+});
+
+test('an unsent org note survives a write to your own record, and goes out before a delete of it', async () => {
+  for (const call of [
+    (store) => store.write({ scope: SCOPE, key: 'a', value: 'mine', personal: true }),
+    // No flag: the server answers that a prefix or a remembered key kept it personal.
+    (store) => store.write({ scope: SCOPE, key: 'a', value: 'mine' }),
+    (store) => store.delete({ scope: SCOPE, key: 'a', force: true }),
+  ]) {
+    const { store, recover } = make();
+    let down = true;
+    await withHosted(() => (down ? 'down' : { body: { version: 1, org: null } }), async (calls) => {
+      await store.write({ scope: SCOPE, key: 'a', value: 'theirs', org: 'acme' });
+      down = false;
+      recover();
+      calls.length = 0;
+      await call(store);
+      const sent = calls.findIndex((c) => c.body?.value === 'theirs' && c.body.org === 'acme');
+      assert.ok(sent >= 0, 'the org note was sent');
+      // Sent after the delete, it could bring back the record the delete removed.
+      const removed = calls.findIndex((c) => c.method === 'DELETE');
+      assert.ok(removed === -1 || sent < removed, 'the org note went out after the delete');
+    });
+  }
+});
+
 test('after repeated outages the remote is not asked again until the breaker closes', async () => {
   const dir = tmp();
   let clock = 1_000;

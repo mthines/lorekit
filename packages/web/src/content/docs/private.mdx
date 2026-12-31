@@ -22,7 +22,7 @@ You never have to do anything to make a memory private. Omitting the `org` param
 
 <TutorialStep number={1} title="Write a private memory">
 
-Simply omit `org`. The memory is stored under your personal partition regardless of whether a scope binding exists:
+In a scope that is not bound to an org, simply omit `org`. In a bound scope, pass `personal: true` (CLI: `lorekit write --personal`) to keep the record out of the org:
 
 ```json
 memory.write {
@@ -39,7 +39,7 @@ memory.write {
 
 If an admin has bound a scope (e.g. `repo::myteam/api`) — or a **wildcard prefix** such as `repo::myteam/*` covering every repo under that owner — to an org (see [Settings → Organization → Shared scopes](/settings/organization)):
 
-- **You are a write-capable member** → write auto-routes to the org. Use a more-specific scope (e.g. a branch scope) that no binding covers to write personal instead.
+- **You are a write-capable member** → write auto-routes to the org, unless you pass `personal: true` or the key starts with one of the binding's personal key prefixes.
 - **You are not a write-capable member** → the write falls back to personal, never rejected. You receive a `notice` in the response naming the org whose binding matched.
 
 When more than one binding could match your scope, the most specific one decides: an exact scope binding always wins over a wildcard, and a longer wildcard prefix wins over a shorter one.

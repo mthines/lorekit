@@ -48,6 +48,7 @@ export async function handleCreate(
   const v = await validateBody(req, CreateMemoryBodySchema, cors);
   if (!v.ok) return v.response;
   const body = v.data;
+  if (body.personal && body.org) return badRequest('personal and org name two different places; use one', undefined, cors);
 
   span.setAttributes({ 'lorekit.operation': 'memories.create', 'lorekit.scope': body.scope, 'lorekit.key': body.key });
 
@@ -134,6 +135,8 @@ export async function handleCreate(
     p_trigger: body.trigger ?? null,
     p_created_at: createdAtOverride,
     p_org_slug: body.org ?? null,
+    // 00140: sent only when set, so a plain write is the call it was before.
+    ...(body.personal ? { p_personal: true } : {}),
     // Migration 00038 replaced p_ttl_days with p_ttl_seconds. PostgREST resolves
     // an RPC by argument NAME, so sending the old name misses the function
     // entirely (PGRST202) — which surfaces as an opaque 500, not a 404.
@@ -198,6 +201,7 @@ export async function handleCreate(
     archived_at: string | null; origin_repo: string | null; origin_branch: string | null;
     origin_commit: string | null; origin_pr: number | null; kind: string | null;
     host: string | null; seen_count: number | null;
+    org_routed?: boolean; binding_org_slug?: string | null;
     attributes: Record<string, string | number | boolean> | null; content_type: string | null;
     supersedes: string | null; version: number | null;
   };
@@ -206,8 +210,21 @@ export async function handleCreate(
     span.error('memory_write returned no id');
     throw new Error('memory_write returned no id');
   }
-  span.setAttributes({ 'lorekit.memory_id': row.id, 'lorekit.write.inserted': row.inserted !== false });
+  span.setAttributes({
+    'lorekit.memory_id': row.id, 'lorekit.write.inserted': row.inserted !== false,
+    'lorekit.write.org_routed': !!row.org_routed,
+  });
+  // Where the record landed (00140): the org it was saved under, or null for
+  // personal. The extra read happens only for an org write.
+  let savedOrg: { id?: string; slug: string; name?: string } | null = null;
+  const orgSlug = row.org_routed ? (body.org ?? row.binding_org_slug) : null;
+  if (orgSlug) {
+    const { data: orgRow } = await tracedDb.from('orgs').select('id, slug, name').eq('slug', orgSlug).maybeSingle();
+    // A failed lookup must not turn an org write into a "personal" answer.
+    savedOrg = (orgRow as typeof savedOrg) ?? { slug: orgSlug };
+  }
   const entry = {
+    org: savedOrg,
     id: row.id, scope: row.scope, key: row.key, value: row.value, tags: row.tags ?? [],
     source_agent: row.source_agent, trigger: row.trigger, created_at: row.created_at,
     updated_at: row.updated_at, expires_at: row.expires_at, archived_at: row.archived_at,

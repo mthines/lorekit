@@ -495,6 +495,7 @@ record's `version`; `migrate` to remote does not send it — the hosted store co
 hard-deletes with `--force`, `restore <scope::key>` un-archives. All three address a memory the same
 `<scope::key>` / `<scope> <key>` / `--scope`+`--key` way `write`/`list`/`show` do, and pick a store
 with `write`'s precedence [remote when usable else local, forced by `--remote`/`--local`].
+`--org <slug>` acts on that org's record instead of yours; it needs the remote store.
 Server-side they map to the hosted `memory.archive`/`memory.delete`/`memory.restore`, which are
 limited to your own records and the records of orgs your role allows; a token's scope allowlist only
 narrows that, and a 0-row result is reported as not-found vs forbidden rather than a silent false)

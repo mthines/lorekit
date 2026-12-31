@@ -40,6 +40,8 @@ export interface ScopeBinding {
   scope: string;
   created_by: string | null;
   created_at: string;
+  /** Keys starting with one of these stay in the writer's personal store (00140). */
+  personal_prefixes: string[];
 }
 
 /**
@@ -53,7 +55,7 @@ export async function listScopeBindings(orgId: string): Promise<ScopeBinding[]> 
 
   const { data, error } = await supabase
     .from('org_scope_bindings')
-    .select('id, org_id, scope, created_by, created_at')
+    .select('id, org_id, scope, created_by, created_at, personal_prefixes')
     .eq('org_id', orgId)
     .order('created_at', { ascending: true });
 
@@ -78,7 +80,7 @@ export async function listScopeBindingsForOrgs(orgIds: string[]): Promise<ScopeB
 
   const { data, error } = await supabase
     .from('org_scope_bindings')
-    .select('id, org_id, scope, created_by, created_at')
+    .select('id, org_id, scope, created_by, created_at, personal_prefixes')
     .in('org_id', orgIds)
     .order('created_at', { ascending: true });
 
@@ -96,6 +98,12 @@ function translateScopeError(message: string, code: string | undefined): string 
   }
   if (code === 'LK002' || message.startsWith('org_permission_denied:')) {
     return 'Only admins and owners can manage shared scopes.';
+  }
+  if (message.startsWith('invalid_personal_prefixes')) {
+    return 'Use up to 20 prefixes of 1 to 200 characters.';
+  }
+  if (message === 'scope_not_bound') {
+    return 'This scope is no longer bound to the organization.';
   }
   if (message.startsWith('invalid_scope_pattern:')) {
     return 'Invalid scope pattern. Use a canonical scope (repo::owner/name) or an owner wildcard ending in "/*" or "::*".';
@@ -158,6 +166,40 @@ export async function unbindScope(orgId: string, scope: string): Promise<{ error
     resourceId: normalized,
     target: orgId,
     metadata: { scope: normalized },
+  });
+
+  revalidatePath('/settings', 'layout');
+  return {};
+}
+
+/**
+ * Replace the key prefixes a binding keeps personal. Admin/owner only
+ * (`manage_scopes` via lorekit_scope_set_personal_prefixes).
+ */
+export async function setScopePersonalPrefixes(
+  orgId: string,
+  scope: string,
+  prefixes: string[],
+): Promise<{ error?: string }> {
+  const supabase = await createServerClient();
+  const user = await getVerifiedUser();
+  if (!user) return { error: 'Not authenticated' };
+
+  const { error } = await supabase.rpc('lorekit_scope_set_personal_prefixes', {
+    p_org_id: orgId,
+    p_scope: scope,
+    p_prefixes: prefixes,
+  });
+  if (error) return { error: translateScopeError(error.message, error.code) };
+
+  // Reuses `scope.bind`: the audit vocabulary is a closed list, and this
+  // changes how the same binding routes.
+  await recordAuditEvent({
+    action: 'scope.bind',
+    resourceType: 'org_scope_binding',
+    resourceId: scope,
+    target: orgId,
+    metadata: { scope, personal_prefixes: prefixes },
   });
 
   revalidatePath('/settings', 'layout');

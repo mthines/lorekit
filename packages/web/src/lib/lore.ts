@@ -108,12 +108,12 @@ export interface LessonMutationResult {
 }
 
 /** Soft-archive a memory (never a hard delete — no `force`). */
-export async function archiveLesson(scope: string, key: string): Promise<LessonMutationResult> {
+export async function archiveLesson(scope: string, key: string, org?: string): Promise<LessonMutationResult> {
   const token = await serverAccessToken();
   if (!token) return { ok: false, error: 'Not authenticated' };
 
   try {
-    await archiveMemoryRequest(token, scope, key);
+    await archiveMemoryRequest(token, scope, key, org);
     revalidatePath('/lore');
     return { ok: true };
   } catch (err) {
@@ -122,12 +122,12 @@ export async function archiveLesson(scope: string, key: string): Promise<LessonM
 }
 
 /** Restore an archived memory back to active. */
-export async function restoreLesson(scope: string, key: string): Promise<LessonMutationResult> {
+export async function restoreLesson(scope: string, key: string, org?: string): Promise<LessonMutationResult> {
   const token = await serverAccessToken();
   if (!token) return { ok: false, error: 'Not authenticated' };
 
   try {
-    const { restored } = await restoreMemoryRequest(token, scope, key);
+    const { restored } = await restoreMemoryRequest(token, scope, key, org);
     revalidatePath('/lore');
     return { ok: restored };
   } catch (err) {

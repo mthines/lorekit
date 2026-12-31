@@ -87,11 +87,24 @@ async function run(args, op) {
   }
   const { store, storeName } = picked;
 
+  // `--org` names an org's record. The local store has none, so acting there
+  // would remove your own record instead of the one asked for.
+  // An empty value (`--org "$UNSET"`) must not quietly mean your own record.
+  if (args.org !== undefined && (typeof args.org !== 'string' || !args.org.trim())) {
+    err(`${c.red('Error:')} --org needs an org slug.`);
+    return 1;
+  }
+  const org = args.org;
+  if (org && storeName !== 'remote') {
+    err(`${c.red('Error:')} --org names a record on the server, and this would use the ${storeName} store.`);
+    return 1;
+  }
+
   const force = op === 'delete' && Boolean(args.force);
   let res;
-  if (op === 'archive') res = await store.archive({ scope, key });
-  else if (op === 'restore') res = await store.restore({ scope, key });
-  else res = await store.delete({ scope, key, force });
+  if (op === 'archive') res = await store.archive({ scope, key, org });
+  else if (op === 'restore') res = await store.restore({ scope, key, org });
+  else res = await store.delete({ scope, key, force, org });
 
   const { ok, error } = outcome(res, op);
   const past = op === 'archive' ? 'archived' : op === 'restore' ? 'restored' : force ? 'deleted' : 'archived';

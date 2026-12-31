@@ -14,13 +14,15 @@
 export interface MemoryOwner {
   id: string;
   name: string;
+  /** Names the org on a write that targets its record. */
+  slug?: string;
 }
 
 export function ownerFromMemoryRow(row: {
   org_id?: string | null;
-  org?: { id: string; name: string } | null;
+  org?: { id: string; name: string; slug?: string } | null;
 }): MemoryOwner | undefined {
   if (!row.org_id) return undefined;
   if (!row.org) return undefined;
-  return { id: row.org.id, name: row.org.name };
+  return { id: row.org.id, name: row.org.name, ...(row.org.slug ? { slug: row.org.slug } : {}) };
 }

@@ -755,7 +755,7 @@ function removeFromArchivedCache(
   );
 }
 
-interface ArchiveRestoreArgs { scope: string; key: string }
+interface ArchiveRestoreArgs { scope: string; key: string; org?: string }
 
 /**
  * `useMutation` for archiving a memory.
@@ -767,7 +767,7 @@ interface ArchiveRestoreArgs { scope: string; key: string }
 export function useArchiveLesson() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ scope, key }: ArchiveRestoreArgs) => archiveLesson(scope, key),
+    mutationFn: ({ scope, key, org }: ArchiveRestoreArgs) => archiveLesson(scope, key, org),
     onMutate: async ({ scope, key }) => {
       // Cancel any in-flight refetches so they don't overwrite our optimistic update.
       await queryClient.cancelQueries({ queryKey: ['memories'] });
@@ -810,7 +810,7 @@ export function useArchiveLesson() {
 export function useRestoreLesson() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ scope, key }: ArchiveRestoreArgs) => restoreLesson(scope, key),
+    mutationFn: ({ scope, key, org }: ArchiveRestoreArgs) => restoreLesson(scope, key, org),
     onMutate: async ({ scope, key }) => {
       await queryClient.cancelQueries({ queryKey: ['memories'] });
       const snapshot = queryClient.getQueriesData<InfiniteData<MemoryPage>>({ queryKey: ['memories'] });

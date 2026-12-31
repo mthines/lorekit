@@ -371,11 +371,13 @@ export function archiveMemoryRequest(
   accessToken: string,
   scope: string,
   key: string,
+  /** The owning org's slug, so the call names that record and no other. */
+  org?: string,
 ): Promise<void> {
   return restFetch<void>('/memories', {
     accessToken,
     method: 'DELETE',
-    query: { scope, key },
+    query: { scope, key, ...(org ? { org } : {}) },
   });
 }
 
@@ -384,11 +386,12 @@ export function restoreMemoryRequest(
   accessToken: string,
   scope: string,
   key: string,
+  org?: string,
 ): Promise<{ restored: boolean }> {
   return restFetch<{ restored: boolean }>('/memories/restore', {
     accessToken,
     method: 'POST',
-    body: { scope, key },
+    body: { scope, key, ...(org ? { org } : {}) },
   });
 }
 

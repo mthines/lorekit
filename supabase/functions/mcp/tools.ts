@@ -177,8 +177,9 @@ export async function toolWrite(
   // argument rather than a parameter threaded through all twelve.
   correlationId?: string | null,
 ) {
-  const { scope: rawScope, key, value, tags = [], source_agent, trigger, created_at, org, ttl_days, ttl_minutes, ttl_seconds, clear_ttl = false, origin_repo, origin_branch, origin_commit, origin_pr, kind, host, cited, attributes, content_type, supersedes, expected_version, edit } = params;
+  const { scope: rawScope, key, value, tags = [], source_agent, trigger, created_at, org, ttl_days, ttl_minutes, ttl_seconds, clear_ttl = false, origin_repo, origin_branch, origin_commit, origin_pr, kind, host, cited, attributes, content_type, supersedes, expected_version, edit, personal } = params;
   if (!rawScope || !key || !value) throw new UserInputError('scope, key, and value are required');
+  if (personal && org) throw new UserInputError('personal and org name two different places; use one');
   if (value.length > MAX_VALUE_BYTES) throw new UserInputError(`value exceeds ${MAX_VALUE_BYTES} bytes`);
   const scope = validateScope(rawScope);
   // Optional creation-date override (migration use case). Validates + rejects
@@ -240,6 +241,8 @@ export async function toolWrite(
       p_trigger: trigger ?? null,
       p_created_at: createdAt,
       p_org_slug: org ?? null,
+      // 00140: sent only when set, so a plain write is the call it was before.
+      ...(personal ? { p_personal: true } : {}),
       p_ttl_seconds: ttlSeconds,
       p_clear_ttl: clear_ttl,
       p_origin_repo: origin.repo,
@@ -283,7 +286,7 @@ export async function toolWrite(
   // Emit the write outcome as a telemetry attribute (insert vs update) so
   // dashboards can distinguish new memory creation from updates without reading
   // the audit_log table.
-  span.setAttributes({ 'lorekit.write.inserted': row.inserted !== false });
+  span.setAttributes({ 'lorekit.write.inserted': row.inserted !== false, 'lorekit.write.org_routed': !!row.org_routed });
 
   await recordAuditDeferred(
     db,
@@ -317,12 +320,17 @@ export async function toolWrite(
       id: row.id,
       created_at: row.created_at,
       version: row.version,
+      org: null,
       notice: `Saved to your personal lore. The scope "${scope}" is shared with the "${row.binding_org_slug}" organization, but you're not a write-member — ask an admin to add you to share it with the team.`,
     };
   }
   // `version` (00120) is what the caller passes back as `expected_version` on
   // its next write, so it is returned on every write, not only when it moved.
-  const result: Record<string, unknown> = { id: row.id, created_at: row.created_at, version: row.version };
+  // `org` says where the record landed: an org slug, or null for personal.
+  const result: Record<string, unknown> = {
+    id: row.id, created_at: row.created_at, version: row.version,
+    org: row.org_routed ? (org ?? row.binding_org_slug ?? null) : null,
+  };
   if (ttlSeconds !== null || clear_ttl) result.expires_at = (row as { id: string; created_at: string; expires_at?: string | null }).expires_at ?? null;
   return result;
 }
@@ -1003,17 +1011,17 @@ export async function toolArchive(
   // SECURITY DEFINER place (00046).
   keyScoping?: KeyRestriction,
 ) {
-  const { scope: rawScope, key } = params;
+  const { scope: rawScope, key, org } = params;
   if (!rawScope || !key) throw new UserInputError('scope and key are required');
   const scope = validateScope(rawScope);
 
-  span.setAttributes({ 'lorekit.scope': scope, 'lorekit.key': key });
+  span.setAttributes({ 'lorekit.scope': scope, 'lorekit.key': key, ...(org ? { 'lorekit.org': org } : {}) });
 
   const tracedDb = createTracedClient(db, span);
   const { data, error } = await tracedDb
     .rpc('memory_delete', {
       p_user_id: userId,
-      p_org_slug: null,
+      p_org_slug: org ?? null,
       p_scope: scope,
       p_key: key,
       p_force: false,
@@ -1031,7 +1039,7 @@ export async function toolArchive(
   if (row.archived) {
     await recordAuditDeferred(
       db,
-      { action: 'memory.archive', resourceType: 'memory', target: key, metadata: { scope, key } },
+      { action: 'memory.archive', resourceType: 'memory', target: key, metadata: { scope, key, ...(org ? { org } : {}) } },
       userId,
       span,
     );
@@ -1114,11 +1122,11 @@ export async function toolRestore(
   // rather than a raw service-role .update().
   keyScoping?: KeyRestriction,
 ) {
-  const { scope: rawScope, key } = params;
+  const { scope: rawScope, key, org } = params;
   if (!rawScope || !key) throw new UserInputError('scope and key are required');
   const scope = validateScope(rawScope);
 
-  span.setAttributes({ 'lorekit.scope': scope, 'lorekit.key': key });
+  span.setAttributes({ 'lorekit.scope': scope, 'lorekit.key': key, ...(org ? { 'lorekit.org': org } : {}) });
 
   const tracedDb = createTracedClient(db, span);
   const { data, error } = await tracedDb
@@ -1129,6 +1137,7 @@ export async function toolRestore(
       p_key_scopes: keyScoping?.scopes ?? [],
       p_key_org_access: keyScoping?.orgAccess ?? 'all',
       p_key_org_ids: keyScoping?.orgIds ?? [],
+      ...(org ? { p_org_slug: org } : {}),
     })
     .single();
   if (error) {
@@ -1140,7 +1149,7 @@ export async function toolRestore(
   if (row.restored) {
     await recordAuditDeferred(
       db,
-      { action: 'memory.restore', resourceType: 'memory', target: key, metadata: { scope, key } },
+      { action: 'memory.restore', resourceType: 'memory', target: key, metadata: { scope, key, ...(org ? { org } : {}) } },
       userId,
       span,
     );

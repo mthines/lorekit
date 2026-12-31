@@ -8,9 +8,9 @@
 // $TMPDIR/lorekit-pg-harness), applies bare-postgres-bootstrap.sql and every
 // migration that applies without pgvector (00060 is skipped), then runs the
 // section inside a transaction that rolls back. Exit 0 means every ASSERT held.
-// `rollback` instead of a number is atelier's rollback witness for 00138 and
-// 00139: it applies $ROLLBACK_PLAN over them and expects the old functions,
-// grants and policies.
+// `rollback` instead of a number is atelier's rollback witness for 00140: it
+// applies $ROLLBACK_PLAN over it and expects the old columns, functions, grants
+// and policies.
 // With DATABASE_URL set it skips the boot and runs the section against that
 // already-migrated database instead. `rollback` commits SQL, so it refuses that.
 //
@@ -26,7 +26,7 @@ import path from 'node:path';
 const rollback = process.argv[2] === 'rollback';
 // 139, not 138: without pgvector (see below) no section here can update a memory.
 const section = rollback ? '139' : process.argv[2];
-const witnessed = ['supabase/migrations/00138_caller_checks.sql', 'supabase/migrations/00139_webhook_secret_writes.sql'];
+const witnessed = ['supabase/migrations/00140_personal_key_prefixes.sql'];
 if (!/^\d+$/.test(section ?? '')) {
   console.error('usage: node supabase/tests/run-migrations-section.mjs <section number>');
   process.exit(2);
@@ -66,15 +66,16 @@ async function checkRollback(client) {
   const apply = (file) => client.query(`begin;\n${stripMeta(fs.readFileSync(path.resolve(repo, file), 'utf8'))}\ncommit;`);
   const applyWitnessed = async () => { for (const file of witnessed) await apply(file); };
   const schema = async () => JSON.stringify([
+    (await client.query("select table_name, column_name, data_type, column_default from information_schema.columns where table_schema = 'public' order by 1, 2")).rows,
     (await client.query("select oid::regprocedure::text as fn, prosrc, prosecdef, has_function_privilege('anon', oid, 'execute') as anon, has_function_privilege('authenticated', oid, 'execute') as authenticated, has_function_privilege('service_role', oid, 'execute') as service from pg_proc where pronamespace = 'public'::regnamespace order by 1")).rows,
     (await client.query("select tablename, policyname, cmd, qual, with_check from pg_policies where schemaname = 'public' order by 1, 2")).rows,
   ]);
   const before = await schema();
   await applyWitnessed();
   const after = await schema();
-  if (after === before) throw new Error('the migrations changed no function, grant or policy');
+  if (after === before) throw new Error('the migrations changed no column, function, grant or policy');
   await apply(process.env.ROLLBACK_PLAN);
-  if ((await schema()) !== before) throw new Error('the rollback did not restore the functions, grants and policies');
+  if ((await schema()) !== before) throw new Error('the rollback did not restore the columns, functions, grants and policies');
   await applyWitnessed();
   if ((await schema()) !== after) throw new Error('re-applying the migrations did not reach the same schema');
 }
