@@ -129,6 +129,14 @@ export function noteErrorText(text) {
 }
 
 /**
+ * Name the type outright, for a command whose verdict goes to stdout and so is
+ * never classified from stderr. An HTTP or transport failure still wins.
+ */
+export function noteFailureType(type) {
+  noted.text = { type };
+}
+
+/**
  * The failure to report for a non-zero exit: the HTTP layer's verdict when it
  * saw one (a real status beats a guess), else the stderr classification, else
  * `unknown`.

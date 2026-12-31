@@ -940,6 +940,28 @@ fragment or a scope) is matched against patterns in
 exported. A crash keeps its `errorLabel` message (an error `code` or constructor
 name, never `e.message`).
 
+A `show` that finds nothing prints on stdout, so it names its own type:
+`not_found`, when at least one store looked and none failed to. It still exits 1
+and reports `outcome=failure`.
+
+<a id="cli-failure-alert"></a>
+**The failure-rate alert.** The Dash0 check rule "CLI — elevated command failure
+rate" (`39cb4a7a-8b7b-46b9-b1e0-992bae19048d`, edited in the Dash0 UI or API, not
+kept in this repo) fires on more than 3 faults in an hour. It adds up three
+disjoint selections of `lorekit.cli.invocations`:
+
+| `outcome` | `error.type` | Commands |
+|-----------|--------------|----------|
+| `error` | any | all |
+| `failure` | `auth` \| `network` \| `timeout` \| `server` \| `rate_limited` | all |
+| `failure` | `unknown`, or absent | all but `show`, `lint`, `doctor`, `obligations`, whose non-zero exit usually reports a result |
+
+`usage`, `validation`, `not_found` and `conflict` failures never count. CLIs
+before 1.80 send no `error.type`, so the rule misses a real fault in one of those
+four commands on such a version. Dash0 does not anchor `=~` / `!~` matchers, so
+each pattern in the rule carries `^(…)$`; without it `|unknown` matches every
+value.
+
 **Opt-out / config:**
 
 - `LOREKIT_TELEMETRY=0` (or `off` / `false` / `no` / `disable`) disables export —

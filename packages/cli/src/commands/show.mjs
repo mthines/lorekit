@@ -44,6 +44,7 @@ import { SCOPE_PRECEDENCE } from '../shared/scope-precedence.mjs';
 import { resolveAppBase } from '../shared/deeplink-pure.mjs';
 import { emitLink } from './link.mjs';
 import { log, err, heading, status, c } from '../shared/util.mjs';
+import { noteFailureType } from '../telemetry/failure.mjs';
 
 // Read one scope::key from a store, normalizing the result into a small,
 // uniform shape: { available:true, found, record } on success, or
@@ -77,6 +78,12 @@ async function readOne(store, scope, key) {
 function isMultiRefForm(positionals, args) {
   if (positionals.length < 2 || args.scope || args.key) return false;
   return positionals.every((p) => resolveScopeArg(p, isScopeString).key !== null);
+}
+
+// A clean miss: at least one store looked and none failed to. Only then is
+// "nothing there" the answer; otherwise the read's own failure stands.
+function isCleanMiss(slots) {
+  return slots.some((s) => s.available) && slots.every((s) => !s.error);
 }
 
 // Batch-read `refs` ({scope,key}[]) from one store via its `readMany`, and
@@ -219,6 +226,10 @@ async function showRefs(refs, args, root, env) {
   }
 
   const foundCount = results.filter((r) => r.found).length;
+  const missed = results.filter((r) => !r.found);
+  if (missed.length && missed.every((r) => isCleanMiss([r.offline, r.remote_]))) {
+    noteFailureType('not_found');
+  }
   // Bounded, non-PII telemetry — counts only, never a scope or key string.
   return {
     exitCode: foundCount === results.length ? 0 : 1,
@@ -369,6 +380,7 @@ export async function show(args) {
   const diverged = foundOffline && foundRemote && recordsDiverge(offline.record, remote_.record);
   // "Not found" is only definitive across the stores we could actually consult.
   const found = foundOffline || foundRemote;
+  if (!found && isCleanMiss([offline, remote_])) noteFailureType('not_found');
 
   if (args.json) {
     log(JSON.stringify(buildJson({ scope, key, offline, remote_, diverged }), null, 2));
