@@ -24,6 +24,7 @@ const toolsSource = edge('mcp/tools.ts');
 const mcpHandlerSource = edge('mcp/mcp-handler.ts');
 const policiesSource = edge('memories/handlers/policies.ts');
 const groomSource = edge('memories/handlers/groom.ts');
+const protectSource = edge('memories/handlers/protect.ts');
 
 /**
  * Slice a named function's body out of an edge source file. Handles both
@@ -205,6 +206,18 @@ describe('retention scope-gate guard (REST /policies + /groom)', () => {
       expect(gateAt).toBeLessThan(rpcAt);
     },
   );
+
+  it('handleProtect gates the named scope and returns forbidden before the RPC', () => {
+    const body = extractFunctionBody(protectSource, 'handleProtect');
+    const gateAt = body.search(/firstDeniedScope\(\s*auth\s*,\s*\[\s*scope\s*\]\s*\)/);
+    const forbiddenAt = body.indexOf('return forbidden(keyScopeDeniedMessage(denied), cors)');
+    const rpcAt = body.search(/\.rpc<boolean>\(\s*['"]lorekit_memory_protect['"]/);
+    expect(gateAt).toBeGreaterThan(-1);
+    expect(forbiddenAt).toBeGreaterThan(-1);
+    expect(rpcAt).toBeGreaterThan(-1);
+    expect(gateAt).toBeLessThan(forbiddenAt);
+    expect(forbiddenAt).toBeLessThan(rpcAt);
+  });
 
   it('groom.ts imports the shared gate', () => {
     expect(groomSource).toMatch(
