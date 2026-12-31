@@ -166,6 +166,9 @@ A `global` grooming rule reaches every scope, so a token with a scope allowlist 
 save one (`groom.*`, `policy.create|update|delete` and their REST twins), even when the list names
 `global`. Use a token with no allowlist.
 
+A `repo::owner/repo` grooming rule also reaches that repo's branch records, so the allowlist must
+cover `branch::owner/repo::*` as well as the repo scope.
+
 Archive, delete and restore by scope+key reach your own records and the records of orgs your role allows (hard delete needs admin or owner); a token's scope allowlist only narrows that, and a record you cannot see is reported `404`.
 
 A revoked token is rejected with HTTP 401 (`{"error":"Authentication required","code":"unauthorized"}`)
