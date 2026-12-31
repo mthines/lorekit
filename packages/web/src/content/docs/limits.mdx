@@ -16,7 +16,7 @@ These limits apply to the hosted free plan. A [self-hosted](/docs/self-host) pro
 A request has to fit all the limits that apply to it.
 
 - **Per token.** Every request made with an API token counts, on REST and MCP alike, including the calls an MCP client makes to connect. One busy token doesn't use up another token's budget. Requests refused over MCP still count toward your account's minute, so a token that keeps sending more than 600 a minute also gets your account's other MCP requests refused.
-- **Per account.** Every MCP request counts, and so do REST writes and purges, across all your tokens. REST reads don't count here.
+- **Per account.** Every MCP request counts, across all your tokens. Among REST calls, only storing a memory (`POST /memories`) and the purges count; other REST calls don't.
 - **The dashboard** never uses a token's budget.
 
 You can also store up to 5,000 active memories. Check how much room is left with `npx @lorekit/cli quota`.
