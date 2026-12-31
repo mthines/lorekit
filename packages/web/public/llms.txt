@@ -268,7 +268,8 @@ Store or update a lesson.
 | `kind` |  | string | The bucket kind: `lesson` (procedural, read every run), `bus` (transient outcome event, read at promotion time), or `signal` (durable per-repo filter, read every run). Omit to have it inferred from a `loop::<host>-lessons` tag. |
 | `host` |  | string | The owning skill or agent (e.g. `reviewer`, `aw`, `ci-auto-fix`). Omit to have it inferred from a `loop::<host>-lessons` tag. |
 | `created_at` |  | string | Optional ISO 8601 creation date. Use when migrating a pre-existing memory so it is dated by its original time instead of now. Rejected if invalid or in the future. Applies only when the memory is first created. _(date-time)_ |
-| `org` |  | string | Org slug to write under (org-owned write). Omit for a personal memory. You must be a write-capable member (member/admin/owner, not viewer) of the org, verified server-side — supplying an org slug you are not authorized for is rejected. |
+| `org` |  | string | Org slug to write under (org-owned write). Omit to let the scope decide: a scope bound to an org saves there (unless its personal key prefix or `personal` says otherwise), any other scope saves to your personal memories. The response names where it landed in `org`. You must be a write-capable member (member/admin/owner, not viewer) of the org, verified server-side — supplying an org slug you are not authorized for is rejected. |
+| `personal` |  | boolean | When true, save to your personal memories even when the scope is bound to an org. Cannot be combined with `org`. |
 | `ttl_days` |  | integer | Number of days until the memory auto-expires. Omit for a permanent memory. On an update, supplying ttl_days refreshes the expiry; omitting it leaves the existing expiry unchanged — except on an `expected_version` write that revives an expired memory, where omitting it (and `clear_ttl`) clears the past expiry so the memory is live again. _(1–365)_ |
 | `clear_ttl` |  | boolean | When true, removes the existing expiry and makes the memory permanent again. Takes precedence over ttl_days when both are supplied. |
 | `origin_repo` |  | string | Provenance: the owner/name of the repository this memory was recorded from. Distinct from `scope`, which says where the lesson APPLIES. |
@@ -785,6 +786,7 @@ Returns: `{ "protected": boolean }`
 - Roles: `viewer` (read only), `member` (read + write/archive/restore), `admin` (+ hard-delete + invite management), `owner` (+ rename/delete org).
 - Email invites match the signed-in account's email. Handle invites require a linked GitHub account with the matching handle.
 - Scope→org binding: an admin can bind a scope to the org — subsequent writes under that scope auto-route to the org for write-capable members. Non-members fall back to personal (never rejected) with a `notice` — except from a token limited to selected orgs (`orgs_only`), which may not write personal memories: that write is refused, so pass `org`.
+- Keeping records out of a bound org: pass `personal: true` on `memory.write` (CLI `--personal`), or ask an admin to add a personal key prefix (e.g. `user::`) to the binding. Without `org`, writes, edits, archive, delete and restore on a key with such a prefix act on your personal record only. Every write answers with `org`, where the record landed (`null` = personal).
 - Manage orgs and members at lorekit.io → Settings → Organization.
 
 ## Filtering lore (dashboard Explorer + REST)
