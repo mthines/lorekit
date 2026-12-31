@@ -87,6 +87,11 @@ test('lorekit delete --org removes that org record, and refuses the local store'
     assert.equal(result, 0);
     assert.equal(new URL(calls.find((c) => c.method === 'DELETE').url).searchParams.get('org'), 'acme');
     assert.equal(await del({ ...flags, local: true }), 1);
+    for (const empty of ['', true]) {
+      const sent = await withRemote(() => del({ ...flags, org: empty, remote: true, endpoint: 'https://ref.supabase.co/functions/v1/mcp', token: 'lk_rw_test' }));
+      assert.equal(sent.result, 1);
+      assert.equal(sent.calls.length, 0);
+    }
   } finally {
     restore();
   }

@@ -308,16 +308,25 @@ const MEMORY_DISPATCH = {
   // whole point of `MEMORY_TOOL_DEFS` mirroring the catalog.
   'memory.list': (store, a) => listWithFilters(store, a),
   'memory.search': (store, a) => searchWithPaths(store, a),
-  'memory.delete': (store, a) => store.delete(a),
-  'memory.archive': (store, a) => store.archive(a),
+  'memory.delete': (store, a) => removal(store, 'delete', a),
+  'memory.archive': (store, a) => removal(store, 'archive', a),
   // The counterpart to archive. Both stores have implemented `restore` all
   // along (local.mjs, remote.mjs, and the two-tier store that fronts them), so
   // its absence here left an agent able to archive a lesson through this server
   // but not undo it — with no stated reason. Surfaced by giving the catalog a
   // `localMcpExempt` field and finding this op had no honest reason to fill it.
-  'memory.restore': (store, a) => store.restore(a),
+  'memory.restore': (store, a) => removal(store, 'restore', a),
   'memory.scopes': (store) => listScopes(store),
 };
+
+// The local store holds no org records, so acting there on a call that names an
+// `org` would remove the caller's own record instead.
+function removal(store, op, args) {
+  if (args.org !== undefined && store.mode !== 'remote') {
+    return { ok: false, error: 'org_unsupported: `org` names a record on the server, and this is the local store' };
+  }
+  return store[op](args);
+}
 
 // `memory.scopes` — the store-wide inventory, normalised.
 //

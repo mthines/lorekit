@@ -222,56 +222,37 @@ test('removing an org record still syncs the unsent note queued under the same k
   });
 });
 
-test('an unsent personal note stays personal when it is written again, offline or back online', async () => {
-  for (const secondWriteOffline of [true, false]) {
-    const { store, recover } = make();
-    let down = true;
-    await withHosted(() => (down ? 'down' : { body: { version: 1, org: null } }), async (calls) => {
-      await store.write({ scope: SCOPE, key: 'a', value: 'mine', personal: true });
-      down = secondWriteOffline;
-      if (!down) recover();
-      calls.length = 0;
-      await store.write({ scope: SCOPE, key: 'a', value: 'mine, edited' });
-      if (down) {
-        down = false;
-        recover();
-        calls.length = 0;
-        await store.list({ scope: SCOPE });
-      }
-      assert.equal(calls.find((c) => c.method === 'POST')?.body.personal, true);
-    });
-  }
-});
-
-test('a write to an org keeps the unsent personal note queued under the same key', async () => {
+test('a personal write during an outage fails and is never sent later', async () => {
   const { store, recover } = make();
   let down = true;
-  await withHosted(({ body }) => (down ? 'down' : { body: { version: 1, org: body?.org ? { slug: body.org } : null } }), async (calls) => {
-    await store.write({ scope: SCOPE, key: 'a', value: 'mine', personal: true });
-    const offline = await store.write({ scope: SCOPE, key: 'a', value: 'theirs', org: 'acme' });
-    assert.equal(offline.ok, false, 'the queue holds one note per key');
+  await withHosted(() => (down ? 'down' : { body: { entries: [] } }), async (calls) => {
+    const res = await store.write({ scope: SCOPE, key: 'a', value: 'mine', personal: true });
+    assert.equal(res.ok, false);
+    assert.match(res.error.message, /not queued/);
     down = false;
     recover();
     calls.length = 0;
-    await store.write({ scope: SCOPE, key: 'a', value: 'theirs', org: 'acme' });
-    const posts = calls.filter((c) => c.method === 'POST').map((c) => [c.body.value, c.body.personal, c.body.org]);
-    assert.deepEqual(posts, [['theirs', undefined, 'acme'], ['mine', true, undefined]]);
+    await store.list({ scope: SCOPE });
+    assert.equal(calls.filter((c) => c.method === 'POST').length, 0);
   });
 });
 
-test('a replay the server cannot keep personal is a conflict, not a sync', async () => {
-  const { store, recover } = make();
-  let down = true;
-  // A server that predates 00140: no `org` in the answer, and the read finds the same text.
-  await withHosted(() => (down ? 'down' : { body: { version: 1, entries: [row('a', 'mine')] } }), async () => {
-    await store.write({ scope: SCOPE, key: 'a', value: 'mine', personal: true });
-    down = false;
-    recover();
-    const res = await store.list({ scope: SCOPE });
-    assert.equal(res.cache.synced, 0);
-    assert.equal(res.cache.conflicts, 1);
-    assert.equal(store.cacheStatus().pending, 0);
-  });
+test('an unsent org note survives a personal write and a delete of your own record', async () => {
+  for (const call of [
+    (store) => store.write({ scope: SCOPE, key: 'a', value: 'mine', personal: true }),
+    (store) => store.delete({ scope: SCOPE, key: 'a', force: true }),
+  ]) {
+    const { store, recover } = make();
+    let down = true;
+    await withHosted(() => (down ? 'down' : { body: { version: 1, org: null } }), async (calls) => {
+      await store.write({ scope: SCOPE, key: 'a', value: 'theirs', org: 'acme' });
+      down = false;
+      recover();
+      calls.length = 0;
+      await call(store);
+      assert.ok(calls.some((c) => c.body?.value === 'theirs' && c.body.org === 'acme'));
+    });
+  }
 });
 
 test('after repeated outages the remote is not asked again until the breaker closes', async () => {

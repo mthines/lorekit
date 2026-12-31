@@ -63,7 +63,7 @@ export function lessonFromMemoryEntry(entry: MemoryEntry): LessonEntry & { id: s
     // `undefined` (not null) for personal lore — see `ownerFromMemoryRow`.
     org: ownerFromMemoryRow({
       org_id: orgId,
-      org: org && orgId ? { id: org.id, name: org.name } : null,
+      org: org && orgId ? { id: org.id, slug: org.slug, name: org.name } : null,
     }),
   };
 }

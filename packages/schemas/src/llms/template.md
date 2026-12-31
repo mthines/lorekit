@@ -98,7 +98,7 @@ Lessons are stored in `~/.lorekit/` (global tier) and `<repo>/.lorekit/` (repo t
 local copy of the notes in `~/.lorekit/cache/`. When the hosted store is unreachable (network error, timeout,
 5xx), reads answer from the copy with `stale: true`, writes are queued (`queued: true`) and replayed with
 `expected_version` once LoreKit answers again. The remote wins a conflict; the losing note is saved in
-`~/.lorekit/cache/<account>/conflicts/` and reported as `cache.conflicts`. Off by default.
+`~/.lorekit/cache/<account>/conflicts/` and reported as `cache.conflicts`. Off by default. A `personal: true` write is never queued: it fails instead.
 
 ## MCP endpoint
 
@@ -227,7 +227,7 @@ global                             # least specific
 - Roles: `viewer` (read only), `member` (read + write/archive/restore), `admin` (+ hard-delete + invite management), `owner` (+ rename/delete org).
 - Email invites match the signed-in account's email. Handle invites require a linked GitHub account with the matching handle.
 - Scope→org binding: an admin can bind a scope to the org — subsequent writes under that scope auto-route to the org for write-capable members. Non-members fall back to personal (never rejected) with a `notice` — except from a token limited to selected orgs (`orgs_only`), which may not write personal memories: that write is refused, so pass `org`.
-- Keeping records out of a bound org: pass `personal: true` on `memory.write` (CLI `--personal`), or ask an admin to add a personal key prefix (e.g. `user::`) to the binding. Without `org`, writes, edits, archive, delete and restore on a key with such a prefix act on your personal record only; pass `org` to reach the org's record. A key written with `personal: true` stays personal for that user on later calls that omit it, also after the record is archived, expired or purged; a force delete by scope and key forgets it. Every write answers with `org`, where the record landed (`null` = personal).
+- Keeping records out of a bound org: pass `personal: true` on `memory.write` (CLI `--personal`), or ask an admin to add a personal key prefix (e.g. `user::`) to the binding. Without `org`, writes, edits, archive, delete and restore on a key with such a prefix act on your personal record only; pass `org` to reach the org's record. A key written with `personal: true` stays personal for that user on later calls that omit it, also after the record is archived, expired or purged; a force delete by scope and key forgets it, unless an org of yours holds the same key. The same applies to a key a prefix kept personal, also after the prefix is removed. Every write answers with `org`, where the record landed (`null` = personal).
 - Manage orgs and members at lorekit.io → Settings → Organization.
 
 ## Filtering lore (dashboard Explorer + REST)

@@ -683,3 +683,15 @@ describe('memory.list ignores an inbound cursor when a taxonomy filter is set', 
     assert.equal(seen.cursor, 'ABC');
   });
 });
+
+test('memory.archive naming an org is refused on the local store, and archives nothing', async () => {
+  const address = { scope: 'repo::acme/widget', key: 'k1' };
+  const call = (id, name, extra = {}) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: { ...address, ...extra } } });
+  const { messages } = await serve(
+    [call(1, 'memory.write', { value: 'mine' }), call(2, 'memory.archive', { org: 'acme' }), call(3, 'memory.read')],
+    { store: tmpDir() },
+  );
+  const m = byId(messages);
+  assert.equal(m.get(2).result.isError, true);
+  assert.match(m.get(3).result.content[0].text, /mine/);
+});

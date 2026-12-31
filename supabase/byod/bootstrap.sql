@@ -31655,7 +31655,8 @@ alter table org_scope_bindings
 
 -- The keys a user asked to keep personal. It lives apart from `memories`, so the
 -- choice outlives the record: archive, TTL expiry and purge do not send the key
--- back to the org. Only a force delete by scope and key forgets it.
+-- back to the org. Only a force delete by scope and key forgets it, and only when no org of the
+-- user holds the key.
 create table if not exists memory_personal_keys (
   user_id    uuid        not null references auth.users (id) on delete cascade,
   scope      text        not null,
@@ -31917,8 +31918,10 @@ begin
       end if;
     end if;
 
-    -- 00140: remember the choice, so later calls that omit it mean the same.
-    if p_personal and p_user_id is not null then
+    -- 00140: remember a key kept personal, by the flag or by a prefix, so later
+    -- calls that omit it, and a prefix removed later, do not send it to the org.
+    if p_user_id is not null
+       and (p_personal or lorekit_personal_prefix_org(p_scope, p_key) is not null) then
       insert into memory_personal_keys (user_id, scope, key)
       values (p_user_id, p_scope, p_key)
       on conflict do nothing;
@@ -32396,9 +32399,16 @@ begin
     end;
 
     if p_force then
-      -- 00140: deleting your own record for good also forgets that the key is personal.
+      -- 00140: deleting your own record for good also forgets that the key is
+      -- personal, unless an org of yours holds the key: then a retry of this very
+      -- call would delete that org's record.
       if v_actor is not null
-         and lorekit_api_token_org_allowed(p_key_org_access, p_key_org_ids, null) then
+         and lorekit_api_token_org_allowed(p_key_org_access, p_key_org_ids, null)
+         and not exists (
+           select 1 from memories m
+            where m.scope = p_scope and m.key = p_key
+              and m.org_id in (select lorekit_member_org_ids(v_actor))
+         ) then
         delete from memory_personal_keys k
          where k.user_id = v_actor and k.scope = p_scope and k.key = p_key;
       end if;

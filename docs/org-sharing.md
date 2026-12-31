@@ -112,10 +112,13 @@ record with the same key. Pass `org` to reach that one (`memory.restore` takes
 `org` too, and the dashboard passes it). A write with `personal: true` is
 remembered for your user, scope and key in `memory_personal_keys`, apart from
 the record: the same holds without passing the flag again, also after the
-record is archived, expired or purged. Force-deleting it by scope and key
-forgets the choice. A token limited to selected orgs is refused on these keys,
-because it may not write personal memories. Records already in the org stay
-where they are.
+record is archived, expired or purged. A write kept personal by a prefix is
+remembered the same way, so removing a prefix only affects keys not written
+yet. Force-deleting your record by scope and key forgets the choice, unless an
+org of yours holds the same key: then the choice stays, so a repeated call
+cannot reach the org's record. A token limited to selected orgs is refused on
+these keys, because it may not write personal memories. Records already in the
+org stay where they are.
 
 Binding is server-side truth (an `org_scope_bindings` row), not the advisory
 `.lorekit/config.json`. Authorization to *create* a binding requires an

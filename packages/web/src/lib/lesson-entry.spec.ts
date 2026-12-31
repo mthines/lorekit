@@ -46,7 +46,7 @@ describe('lessonFromMemoryEntry', () => {
       org_id: '22222222-2222-4222-8222-222222222222',
       org: { id: '22222222-2222-4222-8222-222222222222', name: 'Acme', slug: 'acme' },
     });
-    expect(lesson.org).toEqual({ id: '22222222-2222-4222-8222-222222222222', name: 'Acme' });
+    expect(lesson.org).toEqual({ id: '22222222-2222-4222-8222-222222222222', name: 'Acme', slug: 'acme' });
   });
 
   it('degrades to no owner when org_id is set but the embed did not resolve', () => {

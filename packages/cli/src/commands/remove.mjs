@@ -89,7 +89,12 @@ async function run(args, op) {
 
   // `--org` names an org's record. The local store has none, so acting there
   // would remove your own record instead of the one asked for.
-  const org = typeof args.org === 'string' ? args.org : undefined;
+  // An empty value (`--org "$UNSET"`) must not quietly mean your own record.
+  if (args.org !== undefined && (typeof args.org !== 'string' || !args.org.trim())) {
+    err(`${c.red('Error:')} --org needs an org slug.`);
+    return 1;
+  }
+  const org = args.org;
   if (org && storeName !== 'remote') {
     err(`${c.red('Error:')} --org names a record on the server, and this would use the ${storeName} store.`);
     return 1;

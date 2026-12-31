@@ -13889,10 +13889,22 @@ begin
   -- Another member's choice is their own.
   select * into r from memory_write(v_member, v_scope, 'kept', 'theirs');
   assert r.org_routed, '140: one user''s choice kept another user''s write personal';
-  -- A plain archive keeps the choice; a force delete forgets it.
+  -- A retried force delete never reaches the org record with the same key.
   perform memory_delete(v_owner, null, v_scope, 'kept', true);
-  select * into r from memory_write(v_owner, v_scope, 'kept', 'shared');
+  perform memory_delete(v_owner, null, v_scope, 'kept', true);
+  assert (select value from memories where key = 'kept' and org_id = v_org) = 'theirs',
+    '140: a retried force delete reached the org record';
+  -- With no org record under the key, a force delete forgets the choice.
+  perform memory_write(v_owner, v_scope, 'undo', 'private', p_personal => true);
+  perform memory_delete(v_owner, null, v_scope, 'undo', true);
+  select * into r from memory_write(v_owner, v_scope, 'undo', 'shared');
   assert r.org_routed, '140: a force delete must forget the choice';
+  -- A key a prefix kept personal stays so after the prefix is removed.
+  perform memory_write(v_owner, v_scope, 'user::unlisted', 'private');
+  update org_scope_bindings set personal_prefixes = '{}' where scope = v_scope;
+  select * into r from memory_write(v_owner, v_scope, 'user::unlisted', 'private, again');
+  assert not r.org_routed, '140: removing a prefix sent a written key to the org';
+  update org_scope_bindings set personal_prefixes = array['user::'] where scope = v_scope;
   assert not has_table_privilege('authenticated', 'memory_personal_keys', 'select')
      and not has_table_privilege('anon', 'memory_personal_keys', 'select')
      and (select relrowsecurity from pg_class where relname = 'memory_personal_keys'),
