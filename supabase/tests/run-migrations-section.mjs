@@ -103,6 +103,7 @@ try {
       await server.start();
       await server.createDatabase('lk');
       const c = new pg.Client({ host: '127.0.0.1', port, user: 'postgres', password: 'pw', database: 'lk' });
+      c.on('error', () => undefined); // stopping the server after a failure must not hide the reason
       await c.connect();
       await c.query(fs.readFileSync(path.join(repo, 'supabase/tests/bare-postgres-bootstrap.sql'), 'utf8'));
       for (const f of fs.readdirSync(path.join(repo, 'supabase/migrations')).filter((x) => x.endsWith('.sql')).sort()) {
