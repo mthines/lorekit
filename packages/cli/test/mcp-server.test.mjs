@@ -28,6 +28,8 @@ function serve(frames, { store, home = tmpDir(), mode = 'local', raw = '', env =
       // LOREKIT_TOOL_NAMES is blanked so an exported value cannot rename the tools under a test.
       env: { ...process.env, LOREKIT_MODE: mode, LOREKIT_STORE: store, LOREKIT_HOME: home, NO_COLOR: '1', LOREKIT_TOOL_NAMES: '', ...env },
       stdio: ['pipe', 'pipe', 'pipe'],
+      // Not the repo: a `.mcp.json` in the working directory would supply a real endpoint.
+      cwd: home,
     });
     let out = '';
     let err = '';
