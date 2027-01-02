@@ -487,10 +487,9 @@ export const ORG_TOOL_DEFS = advertise(ORG_DISPATCH);
 // Legacy alias kept so existing code that imports TOOL_DEFS still compiles.
 export const TOOL_DEFS = [...MEMORY_TOOL_DEFS, ...ORG_TOOL_DEFS];
 
-// Every tool name is `group.op`, which the MCP spec allows but some clients reject
-// (Antigravity drops such a tool). `LOREKIT_TOOL_NAMES=underscore` offers
-// `group_op` instead. The dotted names keep working, so scripts and hooks that
-// call them are unaffected.
+// The MCP spec allows `group.op` names, but some clients (Antigravity) drop a tool with
+// a dot. `LOREKIT_TOOL_NAMES=underscore` offers `group_op`; the dotted names keep
+// working, so scripts and hooks are unaffected.
 const underscored = (name) => name.replaceAll('.', '_');
 // A lookup, not a reverse replace: an op can have underscores of its own (`list_archived`).
 const UNDERSCORE_ALIASES = new Map(TOOL_DEFS.map((def) => [underscored(def.name), def.name]));
