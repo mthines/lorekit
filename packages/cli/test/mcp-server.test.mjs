@@ -718,8 +718,10 @@ test('LOREKIT_TOOL_NAMES=underscore offers dot-free names that run, and keeps th
       call(2, 'memory_read', { scope: 'global', key: 'k1' }),
       call(3, 'memory_list', { scope: 'global' }),
       call(4, 'memory.read', { scope: 'global', key: 'k1' }),
+      call(5, 'org_list', {}),
     ],
-    { store: tmpDir(), env },
+    // No endpoint from the env or from a home config, so the org call stays offline.
+    { store: tmpDir(), env: { ...env, HOME: tmpDir(), LOREKIT_MCP_URL: '', LOREKIT_ENDPOINT: '', LOREKIT_TOKEN: '' } },
   );
   const m = byId(messages);
   const payload = (id) => JSON.parse(m.get(id).result.content[0].text);
@@ -727,6 +729,8 @@ test('LOREKIT_TOOL_NAMES=underscore offers dot-free names that run, and keeps th
   assert.equal(payload(2).entry.value, 'hello');
   assert.equal(payload(3).ok, true);
   assert.equal(payload(4).entry.value, 'hello');
+  // an unmapped name answers with a JSON-RPC error
+  assert.equal(m.get(5).error, undefined);
 });
 
 test('without LOREKIT_TOOL_NAMES=underscore the names are dotted and an underscore name is unknown', async () => {
