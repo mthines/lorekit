@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.87.0](https://github.com/mthines/lorekit/compare/cli-v1.86.0...cli-v1.87.0) (2027-01-02)
+
+
+### Features
+
+* **cli:** offer underscore tool names for clients that reject dots ([#812](https://github.com/mthines/lorekit/issues/812)) ([e42bd39](https://github.com/mthines/lorekit/commit/e42bd395057880c138693498f9319a998082965b))
+
 ## [1.86.0](https://github.com/mthines/lorekit/compare/cli-v1.85.2...cli-v1.86.0) (2026-12-31)
 
 
