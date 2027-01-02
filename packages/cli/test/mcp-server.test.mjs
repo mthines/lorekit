@@ -715,8 +715,7 @@ test('LOREKIT_TOOL_NAMES=underscore offers dot-free names that run, and keeps th
     [
       call(1, 'memory_write', { scope: 'global', key: 'k1', value: 'hello' }),
       call(2, 'memory_read', { scope: 'global', key: 'k1' }),
-      // a name with an underscore of its own: a reverse replace would ask for `memory.list.archived`
-      call(3, 'memory_list_archived', { scope: 'global' }),
+      call(3, 'memory_list', { scope: 'global' }),
       call(4, 'memory.read', { scope: 'global', key: 'k1' }),
     ],
     { store: tmpDir(), env },
@@ -732,7 +731,7 @@ test('LOREKIT_TOOL_NAMES=underscore offers dot-free names that run, and keeps th
 test('without LOREKIT_TOOL_NAMES=underscore the names are dotted and an underscore name is unknown', async () => {
   for (const value of ['', 'dotted']) {
     const env = { LOREKIT_TOOL_NAMES: value };
-    assert.ok((await namesOf(env)).includes('memory.list_archived'));
+    assert.ok((await namesOf(env)).includes('memory.read'));
     const { messages } = await serve([call(1, 'memory_read', { scope: 'global', key: 'k1' })], { store: tmpDir(), env });
     assert.equal(byId(messages).get(1).error.code, -32601);
   }

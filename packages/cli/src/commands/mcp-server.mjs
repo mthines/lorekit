@@ -492,7 +492,7 @@ export const TOOL_DEFS = [...MEMORY_TOOL_DEFS, ...ORG_TOOL_DEFS];
 // `group_op` instead. The dotted names keep working, so scripts and hooks that
 // call them are unaffected.
 const underscored = (name) => name.replaceAll('.', '_');
-// A lookup, not a reverse replace: `memory.list_archived` has underscores of its own.
+// A lookup, not a reverse replace: an op can have underscores of its own (`list_archived`).
 const UNDERSCORE_ALIASES = new Map(TOOL_DEFS.map((def) => [underscored(def.name), def.name]));
 
 function reply(id, result) {
