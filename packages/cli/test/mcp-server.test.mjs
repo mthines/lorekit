@@ -25,7 +25,8 @@ function serve(frames, { store, home = tmpDir(), mode = 'local', raw = '', env =
     // Isolate BOTH tiers into temp dirs so a global-scoped write (which routes
     // to the home tier) never touches the real ~/.lorekit.
     const child = spawn(process.execPath, [BIN, 'mcp'], {
-      env: { ...process.env, LOREKIT_MODE: mode, LOREKIT_STORE: store, LOREKIT_HOME: home, NO_COLOR: '1', ...env },
+      // LOREKIT_TOOL_NAMES is blanked so an exported value cannot rename the tools under a test.
+      env: { ...process.env, LOREKIT_MODE: mode, LOREKIT_STORE: store, LOREKIT_HOME: home, NO_COLOR: '1', LOREKIT_TOOL_NAMES: '', ...env },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let out = '';
