@@ -487,6 +487,13 @@ export const ORG_TOOL_DEFS = advertise(ORG_DISPATCH);
 // Legacy alias kept so existing code that imports TOOL_DEFS still compiles.
 export const TOOL_DEFS = [...MEMORY_TOOL_DEFS, ...ORG_TOOL_DEFS];
 
+// The MCP spec allows `group.op` names, but some clients (Antigravity) drop a tool with
+// a dot. `LOREKIT_TOOL_NAMES=underscore` offers `group_op`; the dotted names keep
+// working, so scripts and hooks are unaffected.
+const underscored = (name) => name.replaceAll('.', '_');
+// A lookup, not a reverse replace: an op can have underscores of its own (`list_archived`).
+const UNDERSCORE_ALIASES = new Map(TOOL_DEFS.map((def) => [underscored(def.name), def.name]));
+
 function reply(id, result) {
   return { jsonrpc: '2.0', id, result };
 }
@@ -508,9 +515,12 @@ function toolResult(id, payload) {
 
 // Build the per-message handler over a resolved control model. `store` is null
 // when mode is `off`. Org tools are always advertised regardless of mode.
-export function createHandler(control, { root = process.cwd() } = {}) {
+export function createHandler(control, { root = process.cwd(), underscoreNames = false } = {}) {
   const store = createStore(control);
   const memoryTools = store ? MEMORY_TOOL_DEFS : [];
+  const advertised = [...memoryTools, ...ORG_TOOL_DEFS].map((def) =>
+    underscoreNames ? { ...def, name: underscored(def.name) } : def,
+  );
 
   // For org.* calls: prefer the active remote store (already built if mode is
   // remote); fall back to building one from control.connection so org management
@@ -544,12 +554,12 @@ export function createHandler(control, { root = process.cwd() } = {}) {
     }
 
     if (method === 'tools/list') {
-      return reply(id, { tools: [...memoryTools, ...ORG_TOOL_DEFS] });
+      return reply(id, { tools: advertised });
     }
 
     if (method === 'tools/call') {
       const params = (msg && msg.params) || {};
-      const name = params.name;
+      const name = (underscoreNames && UNDERSCORE_ALIASES.get(params.name)) || params.name;
       const args = params.arguments || {};
 
       // org.* tools — always proxy to remote.
@@ -691,7 +701,8 @@ export async function mcpServer(
 ) {
   const root = resolveProjectRoot(args.dir);
   const control = loadControl(root, { env: withOverrides(args, env) });
-  const handle = createHandler(control, { root });
+  const underscoreNames = env.LOREKIT_TOOL_NAMES === 'underscore';
+  const handle = createHandler(control, { root, underscoreNames });
   // A human who runs `lorekit mcp` in a terminal would otherwise see a silent
   // hang with no sign it is alive. Reassure them on stderr — but only when
   // stdin is a TTY, so a piped MCP client never sees the banner on either channel.

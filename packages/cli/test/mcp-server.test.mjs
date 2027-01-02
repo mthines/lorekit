@@ -20,13 +20,16 @@ function tmpDir() {
 
 // Spawn the server, feed it `raw` (verbatim) followed by the JSON-encoded
 // `frames`, then close stdin so it exits. Resolve with the parsed responses.
-function serve(frames, { store, home = tmpDir(), mode = 'local', raw = '' } = {}) {
+function serve(frames, { store, home = tmpDir(), mode = 'local', raw = '', env = {} } = {}) {
   return new Promise((resolve, reject) => {
     // Isolate BOTH tiers into temp dirs so a global-scoped write (which routes
     // to the home tier) never touches the real ~/.lorekit.
     const child = spawn(process.execPath, [BIN, 'mcp'], {
-      env: { ...process.env, LOREKIT_MODE: mode, LOREKIT_STORE: store, LOREKIT_HOME: home, NO_COLOR: '1' },
+      // LOREKIT_TOOL_NAMES is blanked so an exported value cannot rename the tools under a test.
+      env: { ...process.env, LOREKIT_MODE: mode, LOREKIT_STORE: store, LOREKIT_HOME: home, NO_COLOR: '1', LOREKIT_TOOL_NAMES: '', ...env },
       stdio: ['pipe', 'pipe', 'pipe'],
+      // Not the repo: a `.mcp.json` in the working directory would supply a real endpoint.
+      cwd: home,
     });
     let out = '';
     let err = '';
@@ -694,4 +697,49 @@ test('memory.archive naming an org is refused on the local store, and archives n
   const m = byId(messages);
   assert.equal(m.get(2).result.isError, true);
   assert.match(m.get(3).result.content[0].text, /mine/);
+});
+
+const listTools = { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} };
+const call = (id, name, args) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
+const namesOf = async (env) => {
+  const { messages } = await serve([listTools], { store: tmpDir(), env });
+  return byId(messages).get(1).result.tools.map((t) => t.name);
+};
+
+test('LOREKIT_TOOL_NAMES=underscore offers dot-free names that run, and keeps the dotted ones working', async () => {
+  const env = { LOREKIT_TOOL_NAMES: 'underscore' };
+  const dotted = await namesOf({ LOREKIT_TOOL_NAMES: '' });
+  const names = await namesOf(env);
+  assert.deepEqual(names, dotted.map((n) => n.replaceAll('.', '_')));
+  // the pattern strict clients apply
+  for (const name of names) assert.match(name, /^[a-zA-Z0-9_-]{1,64}$/);
+
+  const { messages } = await serve(
+    [
+      call(1, 'memory_write', { scope: 'global', key: 'k1', value: 'hello' }),
+      call(2, 'memory_read', { scope: 'global', key: 'k1' }),
+      call(3, 'memory_list', { scope: 'global' }),
+      call(4, 'memory.read', { scope: 'global', key: 'k1' }),
+      call(5, 'org_list', {}),
+    ],
+    // No endpoint from the env or from a home config, so the org call stays offline.
+    { store: tmpDir(), env: { ...env, HOME: tmpDir(), LOREKIT_MCP_URL: '', LOREKIT_ENDPOINT: '', LOREKIT_TOKEN: '' } },
+  );
+  const m = byId(messages);
+  const payload = (id) => JSON.parse(m.get(id).result.content[0].text);
+  assert.equal(payload(1).ok, true);
+  assert.equal(payload(2).entry.value, 'hello');
+  assert.equal(payload(3).ok, true);
+  assert.equal(payload(4).entry.value, 'hello');
+  // an unmapped name answers with a JSON-RPC error
+  assert.equal(m.get(5).error, undefined);
+});
+
+test('without LOREKIT_TOOL_NAMES=underscore the names are dotted and an underscore name is unknown', async () => {
+  for (const value of ['', 'dotted']) {
+    const env = { LOREKIT_TOOL_NAMES: value };
+    assert.ok((await namesOf(env)).includes('memory.read'));
+    const { messages } = await serve([call(1, 'memory_read', { scope: 'global', key: 'k1' })], { store: tmpDir(), env });
+    assert.equal(byId(messages).get(1).error.code, -32601);
+  }
 });
