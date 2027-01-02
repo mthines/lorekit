@@ -111,6 +111,11 @@ local copy of the notes in `~/.lorekit/cache/`. When the hosted store is unreach
 `expected_version` once LoreKit answers again. The remote wins a conflict; the losing note is saved in
 `~/.lorekit/cache/<account>/conflicts/` and reported as `cache.conflicts`. Off by default. A `personal: true` write is never queued: it fails instead.
 
+### Clients that reject dots in tool names
+
+Tool names such as `memory.read` are valid MCP, but some clients (Antigravity) drop them. Set `LOREKIT_TOOL_NAMES=underscore`
+on `lorekit mcp` to offer `memory_read` instead; the dotted names still work. The hosted MCP endpoint is unchanged.
+
 ## MCP endpoint
 
 ```

@@ -205,6 +205,7 @@ The core mode, store, and connection settings have env-var equivalents that outr
 | `LOREKIT_DENY` | Comma-separated modes to forbid (deny-wins), e.g. remote |
 | `LOREKIT_HOME` | Home-tier root + config directory (default ~/.lorekit) |
 | `LOREKIT_STORE` | Project-tier store directory (default .lorekit) |
+| `LOREKIT_TOOL_NAMES` | `underscore` makes `lorekit mcp` offer `memory_read` instead of `memory.read`, for a client that rejects dots in tool names (Antigravity). The dotted names still work. It does not change the hosted MCP endpoint |
 | `LOREKIT_MCP_URL / LOREKIT_ENDPOINT` | Endpoint fallback for remote mode |
 | `LOREKIT_TOKEN` | Token fallback for remote mode |
 | `LOREKIT_CACHE` | `on` keeps a local copy of your hosted notes and falls back to it when LoreKit is unreachable (default off). Also `"cache": true` in `~/.lorekit/config.json` |

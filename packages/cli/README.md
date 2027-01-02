@@ -1294,6 +1294,7 @@ Off by default; remote mode only. Only the env and `~/.lorekit/config.json` can 
 | `LOREKIT_DENY` | comma-separated modes to forbid (deny-wins); e.g. `remote` |
 | `LOREKIT_HOME` | home-tier root + config directory (default `~/.lorekit`) |
 | `LOREKIT_STORE` | project-tier store directory (default `.lorekit`) |
+| `LOREKIT_TOOL_NAMES` | `underscore` makes `lorekit mcp` offer `memory_read` instead of `memory.read`, for a client that rejects dots in tool names (Antigravity); the dotted names still work |
 | `LOREKIT_MCP_URL` / `LOREKIT_ENDPOINT` | endpoint fallback |
 | `LOREKIT_TOKEN` | token fallback |
 | `LOREKIT_CACHE` | `on` caches hosted notes locally (`~/.lorekit/cache/`) and falls back to them when LoreKit is unreachable; offline writes queue and resync, the remote wins a conflict (default off) |
